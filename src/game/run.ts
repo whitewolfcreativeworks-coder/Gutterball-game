@@ -1,4 +1,5 @@
 import { BallInput, BallPhysics, BallTuning } from '../physics/ball';
+import { BALLS, type BallKind } from '../physics/balls';
 import type { MaterialProfile } from '../physics/materials';
 import { Course, Track, NET } from '../track/track';
 import type { SensoryEvent } from '../core/events';
@@ -41,10 +42,11 @@ export class Run {
 
   readonly track: Track;   // the main course (checkpoints, finish)
   readonly course: Course;
-  constructor(course: Course | Track, material: MaterialProfile, tuning: Partial<BallTuning> = {}) {
+  constructor(course: Course | Track, material: MaterialProfile, tuning: Partial<BallTuning> = {}, kind: BallKind = BALLS.steel) {
     this.course = course instanceof Course ? course : ({ main: course, branches: [], all: [course] } as unknown as Course);
     this.track = this.course.main;
     this.ball = new BallPhysics(this.course, material, tuning);
+    this.ball.kind = kind;
     this.reset();
   }
 

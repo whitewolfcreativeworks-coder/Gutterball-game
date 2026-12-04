@@ -46,6 +46,10 @@ export interface SensoryEvent {
   /** 'track' | 'obstacle' */
   source?: string;
   material?: string;
+  /** What the ball is made of (balls.ts). */
+  ball?: string;
+  /** A knock's crispness, 0 (a soft thump, rubber) .. 1 (a sharp click, steel on metal), from how long it lasts. */
+  sharpness?: number;
 }
 
 export type RollingState = 'airborne' | 'rolling' | 'sliding' | 'skidding';

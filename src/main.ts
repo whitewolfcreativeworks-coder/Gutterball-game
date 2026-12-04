@@ -1,3 +1,4 @@
+import { BALLS, BALL_ORDER, type BallId } from './physics/balls';
 import './ui/styles.css';
 import { Game, HudState } from './game/game';
 import { GENRES, type Genre } from './audio/music';
@@ -115,9 +116,18 @@ function show(name: string) {
 // ----- Menu -----
 const menu = el('div', 'menu');
 addScreen('menu', menu);
+/** (v19) Best times are kept per ball (steel keeps the old records). */
+const bestKey = (courseId: string, ball: string = game.ballId) => ball === 'steel' ? `gb.best.${courseId}` : `gb.best.${courseId}.${ball}`;
+/** The ball picker: what your ball is made of. Every ball rides every world differently. */
+function ballPicker() {
+  const k = BALLS[game.ballId];
+  return `<div class="section-h"><h2>Your ball</h2><small>Each rides differently</small></div>
+    <div class="balls">${BALL_ORDER.map((id) => `<button class="ballchip ${id === game.ballId ? 'on' : ''}" data-act="ball" data-id="${id}" aria-pressed="${id === game.ballId}"><span class="orb ${id}"></span>${BALLS[id].name}</button>`).join('')}</div>
+    <div class="ballblurb">${k.blurb}</div>`;
+}
 function renderMenu() {
   const wood = courseById('wood');
-  const best = localStorage.getItem('gb.best.wood');
+  const best = localStorage.getItem(bestKey('wood'));
   menu.innerHTML = `
     <h1 class="logo"><img class="logo-icon" src="./icon-192.png" alt="" />Gutter<span>ball</span></h1>
     <div class="tag">A physical world you can hold in your hands</div>
@@ -126,6 +136,7 @@ function renderMenu() {
       <div><span class="small">World 1 · Wood · Free forever</span><span class="big">${wood.name}</span><span class="small">${best ? 'Best ' + fmtTime(Number(best)) : 'Start here'}</span></div>
       <span class="go">▶</span>
     </button>
+    ${ballPicker()}
     <div class="section-h"><h2>Physical worlds</h2><small>Tap to preview</small></div>
     <div class="worlds">
       ${CATALOG.map((c, i) => `
@@ -321,14 +332,14 @@ addScreen('results', results);
 function showResults(bonus = 0, kind = '') {
   if (!game.run || !game.course) return;
   const t = game.run.finishTime;
-  const key = `gb.best.${game.course.id}`;
+  const key = bestKey(game.course.id);
   const prev = Number(localStorage.getItem(key) ?? 'Infinity');
   const auto = game.autoUsed;
   const isBest = !auto && t < prev;
   if (isBest) localStorage.setItem(key, String(t));
   const bestLine = auto ? `Auto Ball run · not counted${Number.isFinite(prev) ? ' · your best ' + fmtTime(prev) : ''}` : isBest ? 'New personal best' : 'Best ' + fmtTime(prev);
   results.innerHTML = `
-    <div class="lbl">${game.course.name} · complete</div>
+    <div class="lbl">${game.course.name} · ${BALLS[game.ballId].name.toLowerCase()} ball · complete</div>
     <div class="big">${fmtTime(t)}</div>
     <div class="lbl" style="color:${isBest ? 'var(--wood)' : auto ? '#7fe6ff' : 'var(--ink-faint)'}">${bestLine}</div>
     <div class="stats"><div><b>${game.run.falls}</b>falls</div><div><b>${(game.track!.length / 1000).toFixed(2)} km</b>distance</div>${kind === 'plinko' ? `<div><b>${bonus.toLocaleString()}</b>Plinko</div>` : ''}</div>
@@ -356,7 +367,7 @@ function showSaved() {
   saved.innerHTML = `
     <div class="lbl">${game.course.world} · your ${MAX_SAVED} best runs</div>
     <div class="savedlist">${list.length ? list.map((r, i) => `
-      <div class="savedrow"><b>${i + 1}</b><span class="t">${fmtTime(r.time)}</span><span class="d">${d(r.date)}${r.falls ? ` · ${r.falls} fall${r.falls > 1 ? 's' : ''}` : ''}</span>
+      <div class="savedrow"><b>${i + 1}</b><span class="t">${fmtTime(r.time)}</span><span class="d">${BALLS[(r.ball ?? 'steel') as BallId]?.name ?? 'Steel'} · ${d(r.date)}${r.falls ? ` · ${r.falls} fall${r.falls > 1 ? 's' : ''}` : ''}</span>
         <button class="btn sm primary" data-act="raceSaved" data-id="${r.date}">Race</button><button class="btn sm" data-act="watchSaved" data-id="${r.date}">Watch</button><button class="btn sm x" data-act="delSaved" data-id="${r.date}" aria-label="Delete">✕</button></div>`).join('')
       : '<div class="note" style="margin:24px 0">No saved runs yet. Finish a run and tap “Save run”.</div>'}</div>
     <div class="row" style="margin-top:18px"><button class="btn" data-act="savedBack">Back</button></div>`;
@@ -700,6 +711,7 @@ ui.addEventListener('click', async (e) => {
       break;
     }
     case 'ghostToggle': game.ghostOn = !game.ghostOn; break;
+    case 'ball': { if (id === 'steel' || id === 'rubber' || id === 'wood') { game.setBall(id); renderMenu(); } break; }
     case 'saveRun': {
       const r = game.lastRun;
       if (r) { const rank = ghostStore.save(r); toast(rank ? `Saved — #${rank} of your best runs` : 'Couldn’t save (storage full?)'); }

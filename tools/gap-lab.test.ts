@@ -10,6 +10,7 @@ import { Course } from '../src/track/track';
 import { MATERIALS } from '../src/physics/materials';
 import { Run } from '../src/game/run';
 import { CATALOG } from '../src/commerce/catalog';
+import { ballKind } from '../src/physics/balls';
 
 const SPEEDS = (process.env.GAP_SPEEDS ?? '14,20,26,32,40,50,60').split(',').map(Number);
 
@@ -24,7 +25,7 @@ it('gap lab', () => {
     for (const [g0, g1] of gaps) {
       const row: Record<string, string> = {};
       for (const v0 of SPEEDS) for (const jumper of [false, true]) {
-        const run = new Run(geo, (MATERIALS as any)[c.materialId]);
+        const run = new Run(geo, (MATERIALS as any)[c.materialId], {}, ballKind(process.env.GAP_BALL));
         run.launch();
         run.ball.placeAt(g0 - 45, v0, 0, ti);
         let jumped = false;

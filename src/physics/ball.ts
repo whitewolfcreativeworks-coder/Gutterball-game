@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import type { RollingState, SensoryEvent, SensoryState } from '../core/events';
+import { BALLS, buoyancyFor, knockVsSteel, knockSharpness, type BallKind } from './balls';
 import { Track, TrackProjector, splitFill, type Junction } from '../track/track';
 import { halfWidth } from '../track/profile';
 import type { MaterialProfile } from './materials';
@@ -215,6 +216,8 @@ export class BallPhysics {
   t = 0;
   events: SensoryEvent[] = [];
   readonly I: number;
+  /** What the ball is made of (balls.ts). Steel is the tuned reference: every trait is 1 for it. */
+  kind: BallKind = BALLS.steel;
 
   constructor(tracks: Track | Track[] | { all: Track[]; junctions?: Junction[] }, material: MaterialProfile, tune: Partial<BallTuning> = {}) {
     this.tune = { ...DEFAULT_TUNING, ...tune };
@@ -286,8 +289,8 @@ export class BallPhysics {
   /** Top-speed multiplier: 2x during turbo, easing back over its last second. */
   turboMul() { return 1 + Math.min(1, this.turboTime); }
 
-  private emit(type: SensoryEvent['type'], intensity: number, magnitude?: number, source?: string) {
-    this.events.push({ type, t: this.t, intensity: Math.max(0, Math.min(1, intensity)), magnitude, source, material: this.material.id });
+  private emit(type: SensoryEvent['type'], intensity: number, magnitude?: number, source?: string, sharpness?: number) {
+    this.events.push({ type, t: this.t, intensity: Math.max(0, Math.min(1, intensity)), magnitude, source, material: this.material.id, ball: this.kind.id, sharpness });
   }
 
   /**
@@ -386,7 +389,7 @@ export class BallPhysics {
     const acc = tmpA.set(0, -tu.gravity, 0);
     // Air drag (game-scaled)
     const sp = this.v.length();
-    acc.addScaledVector(this.v, -tu.airDrag * sp);
+    acc.addScaledVector(this.v, -tu.airDrag * this.kind.air * sp); // (a light ball feels the air more)
 
     // ---- WEIGHT: a heavy steel ball comes back down on its own ----
     // Real gravity alone lets a fast ball skim a long way off every crest (a
@@ -405,7 +408,7 @@ export class BallPhysics {
         // stays light, so a long jump still carries to the far side
         const ramp = this.ownFlight ? tu.jumpWeight * Math.min(1, (this.sinceContact - tu.coyoteTime) / 0.18) : 1;
         // heavier still the higher it gets above the floor: it never hangs up there
-        const k = tu.airWeight * (0.45 + Math.max(0, Math.min(1, (sp - 18) / 45))) * (1 + 0.35 * Math.max(0, Math.min(4, pr.y - 1.5)));
+        const k = tu.airWeight * this.kind.heft * (0.45 + Math.max(0, Math.min(1, (sp - 18) / 45))) * (1 + 0.35 * Math.max(0, Math.min(4, pr.y - 1.5)));
         // toward the floor of the gutter below (on a banked track that's not quite straight down)
         acc.addScaledVector(pr.U, -tu.gravity * k * ramp);
       }
@@ -427,8 +430,8 @@ export class BallPhysics {
           const fast = Math.max(0, Math.min(1, (sp - 15) / 35));
           let k = 0;
           // (only at speed, where it skips: a slow roll keeps its natural pace)
-          if (this.sinceContact < 0.03) k = tu.groundWeight * fast;
-          else if (this.sdfAndNormal(sA8) - r < tu.hugReach) k = tu.hugWeight * (0.3 + 0.7 * fast);
+          if (this.sinceContact < 0.03) k = tu.groundWeight * this.kind.heft * fast;
+          else if (this.sdfAndNormal(sA8) - r < tu.hugReach) k = tu.hugWeight * this.kind.heft * (0.3 + 0.7 * fast);
           acc.addScaledVector(this.n, -tu.gravity * k * nU);
         }
       }
@@ -454,7 +457,7 @@ export class BallPhysics {
         const nU = this.n.dot(pr.U);
         const myWall = this.track.wallsAt(pr.s)[pr.x > 0 ? 1 : 0];
         const builtUp = myWall > this.track.profile.H + 1;
-        const k = tu.crossWeight * (builtUp ? Math.max(0, Math.min(1, (nU - 0.35) / 0.4)) : 1) * (this.submersion > 0.05 ? 0 : 1);
+        const k = tu.crossWeight * this.kind.heft * (builtUp ? Math.max(0, Math.min(1, (nU - 0.35) / 0.4)) : 1) * (this.submersion > 0.05 ? 0 : 1);
         const gx = -pr.T.x * gT, gy = -tu.gravity - pr.T.y * gT, gz = -pr.T.z * gT;
         acc.x += gx * k; acc.y += gy * k; acc.z += gz * k;
         extraIn = -(gx * this.n.x + gy * this.n.y + gz * this.n.z) * k;
@@ -730,6 +733,7 @@ export class BallPhysics {
     let touched = false;
     let impactSpeed = 0;
     let impactSource: 'track' | 'obstacle' = 'track';
+    let impactKnockMs = 1;
     let normalImpulseTotal = 0;
     for (let iter = 0; iter < 3; iter++) {
       const nn = tmpA;
@@ -749,7 +753,15 @@ export class BallPhysics {
         let e = this.magnetActive && src === 'track' ? 0 : -vn > mat.restitutionThreshold ? (src === 'obstacle' ? Math.max(mat.restitution * 0.6, 0.2) : mat.restitution) : 0; // magnet: lands and sticks, no bounce
         // WEIGHT: a heavy ball coming down from the air lands with a thud, not a trampoline
         // bounce that throws it straight back up (obstacles still knock it about)
-        if (src === 'track') e *= this.sinceContact > 0.08 ? tu.landBounce : tu.rollBounce; // (bumps while rolling don't skip it either)
+        if (src === 'track') {
+          const steel = this.kind.id === 'steel';
+          e *= this.sinceContact > 0.08 ? (steel ? tu.landBounce : this.kind.landBounce) : (steel ? tu.rollBounce : this.kind.rollBounce); // (bumps while rolling don't skip it either)
+        }
+        // BALLS: the knock of this ball on this surface, against steel's (the cradle's
+        // physics; exactly steel's for the steel ball), and how long it lasts
+        const kn = knockVsSteel(this.kind, mat.id, -vn);
+        e = Math.min(0.92, e * kn.ratio);
+        if (-vn >= impactSpeed) impactKnockMs = kn.ms;
         const Jn = -(1 + e) * m * vn;
         this.v.addScaledVector(nn, Jn / m);
         normalImpulseTotal += Jn;
@@ -813,7 +825,7 @@ export class BallPhysics {
       this.wasMagnetAirborne = false;
     }
     this.airborneTime = this.airborne ? this.airborneTime + dt : 0;
-    if (impactSpeed > 1.0) this.emit('COLLISION_IMPACT', Math.min(1, impactSpeed / 12), impactSpeed, impactSource);
+    if (impactSpeed > 1.0) this.emit('COLLISION_IMPACT', Math.min(1, impactSpeed / 12), impactSpeed, impactSource, knockSharpness(impactKnockMs));
     this.contact = touched;
 
     // ---- Trigger pads and holograms ----
@@ -931,7 +943,7 @@ export class BallPhysics {
     const mEff = m / (1 + (m * r * r) / this.I);
     let Jreq = mEff * vt;
     // Normal impulse budget includes the resting load this step
-    const gripMul = this.gripMultiplier();
+    const gripMul = this.gripMultiplier() * this.kind.grip;
     const Jmax = mat.muStatic * gripMul * Jn;
     let J: number;
     if (Jreq <= Jmax) J = Jreq;
@@ -959,18 +971,21 @@ export class BallPhysics {
   private rollingResistance(dt: number) {
     const mat = this.material;
     const pr = this.proj;
-    let crr = mat.rollingResistance;
+    // (on hard tracks the ball's own squish adds drag; on sand, mud and snow it's the
+    // ground that gives, so a light ball that sinks less rolls easier)
+    const soft = mat.medium === 'sand' || mat.medium === 'mud' || mat.medium === 'snow';
+    let crr = mat.rollingResistance * (soft ? Math.sqrt(this.kind.sink) : this.kind.rollDrag);
     let viscous = 0;
     const ax = Math.abs(pr.x);
     if (mat.medium === 'sand') {
       const loose = ax > (mat.mediumParams?.firmHalfWidth ?? 1.1);
       crr *= loose ? (mat.mediumParams?.looseFactor ?? 2) : 1;
-      viscous += (mat.mediumParams?.sinkDrag ?? 0.05) * (loose ? 1.6 : 1);
+      viscous += (mat.mediumParams?.sinkDrag ?? 0.05) * (loose ? 1.6 : 1) * this.kind.sink; // (a heavy ball digs in, a light one skates)
     } else if (mat.medium === 'mud') {
-      viscous += mat.mediumParams?.viscous ?? 0.3;
+      viscous += (mat.mediumParams?.viscous ?? 0.3) * this.kind.sink;
     } else if (mat.medium === 'snow') {
-      if (ax > (mat.mediumParams?.packedHalfWidth ?? 1.4)) viscous += mat.mediumParams?.powderDrag ?? 0.08;
-      else viscous += 0.015;
+      if (ax > (mat.mediumParams?.packedHalfWidth ?? 1.4)) viscous += (mat.mediumParams?.powderDrag ?? 0.08) * this.kind.sink;
+      else viscous += 0.015 * this.kind.sink;
     }
     const vt = tmpB.copy(this.v).addScaledVector(this.n, -this.v.dot(this.n));
     const spd = vt.length();
@@ -995,7 +1010,7 @@ export class BallPhysics {
       if (sub > 0) {
         const flow = mat.mediumParams?.flow ?? 8;
         const drag = mat.mediumParams?.drag ?? 1.5;
-        const buoy = mat.mediumParams?.buoyancy ?? 0.25;
+        const buoy = buoyancyFor(this.kind, mat.mediumParams?.buoyancy ?? 0.25); // (steel trundles on the bed; wood nearly floats)
         acc.addScaledVector(WORLD_UP, this.tune.gravity * buoy * sub);
         // drag relative to the moving water
         const rel = sA5.copy(pr.T).multiplyScalar(flow).sub(this.v);

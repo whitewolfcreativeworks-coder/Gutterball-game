@@ -10,6 +10,7 @@ import { PlungerLauncher, launchSpeed } from '../finale/launcher';
 import { ProPilot } from './proPilot';
 import { Ribbon, type LinePoint } from '../render/racingLine';
 import { BallPhysics, DEFAULT_TUNING, INSANE_TUNING } from '../physics/ball';
+import { BALLS, type BallId } from '../physics/balls';
 import { TubeStreaks } from '../render/streaks';
 import { TubeThemes } from '../render/tubeThemes';
 import { Underwater } from '../render/underwater';
@@ -91,6 +92,19 @@ export class Game {
   finale?: Finale;
   private finaleReported = false;
   cosmetics: Cosmetics = { skin: 'steel', beam: 'cyan', trail: false };
+  /**
+   * (v19) What the ball is made of: steel, rubber or wood (physics/balls.ts).
+   * Remembered on this device; takes effect from the next course loaded.
+   */
+  ballId: BallId = (() => { try { const v = localStorage.getItem('gb.ball'); return v === 'rubber' || v === 'wood' ? v : 'steel'; } catch { return 'steel'; } })();
+  setBall(id: BallId) {
+    this.ballId = id;
+    try { localStorage.setItem('gb.ball', id); } catch { /* private mode */ }
+    if (this.run) this.run.ball.kind = BALLS[id];
+    this.ballView?.setKind(id);
+    this.audio.setBall(id);
+    this.haptics.setBall(id);
+  }
   /** Player setting 0..1 for the animated fractal gutter glow. */
   fractalLevel = 0.6;
   /** Player setting 0..1 for speed blur, vignette and camera shake. */
@@ -171,7 +185,7 @@ export class Game {
     this.scene.add(this.trackGroup);
     this.branchGroups = cg.branches.map((t, k) => { const g = buildTrackGroup(t, this.material!, this.world!.groundHeight, true, carveFor(k + 1), cg.all, this.quality); this.scene.add(g); return g; });
     this.post.setScene(this.scene, this.camera.cam);
-    this.run = new Run(this.courseGeo, this.material);
+    this.run = new Run(this.courseGeo, this.material, {}, BALLS[this.ballId]);
     this.run.onPhase = (p) => {
       this.cb.onPhase?.(p);
       if (p === 'respawning') this.camera.shake = 0.3;
@@ -179,10 +193,12 @@ export class Game {
       // across the line: hands off, the finish contraption takes over
       if (p === 'finished' && this.mode === 'play' && !this.replay) {
         this.lastRun = this.ghostRec.finish(course.id, this.run!.finishTime, this.run!.falls);
+        this.lastRun.ball = this.ballId;
         this.startFinale();
       }
     };
     this.ballView = new BallView(this.run.ball.tune.radius);
+    this.ballView.setKind(this.ballId);
     {
       // how bright this world's gutter reads: the surface tint (and fog for see-through worlds)
       const vis = this.material.visual, lum = (c: number) => { const k = new Color(c); return 0.3 * k.r + 0.59 * k.g + 0.11 * k.b; };
@@ -219,6 +235,8 @@ export class Game {
     this.previewTimer = mode === 'preview' ? 18 : 0;
     this.audio.configure(this.material);
     this.haptics.configure(this.material);
+    this.audio.setBall(this.ballId);
+    this.haptics.setBall(this.ballId);
     this.camera.snap();
     this.input.driveLevel = 1;
     if (mode !== 'play') {
@@ -419,6 +437,7 @@ export class Game {
     if (!this.predBall) this.predBall = new BallPhysics(this.courseGeo, this.material, ball.tune);
     const pb = this.predBall;
     pb.copyStateFrom(ball);
+    pb.kind = ball.kind;
     pb.predict = true;
     this.pred = { pilot: this.pro.clone(), k: 0, pts: [], t0: this.courseGeo.all.map((t) => t.time), el: 0 };
   }

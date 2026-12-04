@@ -122,6 +122,21 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * (v19) What the ball is made of changes what you hear, as the cradle's balls
+   * do: steel is the tuned voice (unchanged); a rubber ball rolls muffled and low
+   * and squeaks when it slides, and knocks with a soft thump; a wooden ball rolls
+   * hollow and dry and knocks with a woody tock. Each knock is as crisp as the
+   * physics says it was (how long the knock lasted).
+   */
+  private ballKind: 'steel' | 'rubber' | 'wood' = 'steel';
+  setBall(id: string) { this.ballKind = id === 'rubber' || id === 'wood' ? id : 'steel'; }
+  private static BALL_VOICE = {
+    steel: { roll: 1, tone: 1, rumble: 1, squeak: 0 },
+    rubber: { roll: 0.62, tone: 0.32, rumble: 0.8, squeak: 1 },
+    wood: { roll: 0.88, tone: 0.58, rumble: 1.18, squeak: 0 },
+  };
+
   /** Configure continuous layers for a material/world. */
   configure(mat: MaterialProfile) {
     if (!this.ctx) { this.mat = mat; return; }
@@ -302,22 +317,24 @@ export class AudioEngine {
     const contact = st.contact ? 1 : 0;
     // --- rolling ---
     const rolling = st.rollingState === 'rolling' ? 1 : st.rollingState === 'sliding' ? 0.7 : st.rollingState === 'skidding' ? 0.35 : 0;
-    const rollAmp = a.rollGain * Math.pow(sp01, 0.75) * loadF * rolling * contact;
+    const bv = AudioEngine.BALL_VOICE[this.ballKind];
+    const rollAmp = a.rollGain * bv.roll * Math.pow(sp01, 0.75) * loadF * rolling * contact;
     this.roll.bandGain.gain.setTargetAtTime(rollAmp * 0.9, t, tc);
     this.roll.rumbleGain.gain.setTargetAtTime(rollAmp * 1.4 * (0.5 + 0.5 * loadF), t, tc);
     this.roll.out.gain.setTargetAtTime(1, t, tc);
     // spectral tilt (not a pitch shift): brighter with speed and load
-    this.roll.tone.frequency.setTargetAtTime(300 + a.brightness * 7000 * sp01 * (0.6 + 0.4 * loadF) + 200 * sp01, t, tc);
-    this.roll.rumble.frequency.setTargetAtTime(a.rumbleHz * (1.2 + sp01 * 1.2), t, tc);
+    this.roll.tone.frequency.setTargetAtTime(300 + a.brightness * bv.tone * 7000 * sp01 * (0.6 + 0.4 * loadF) + 200 * sp01, t, tc);
+    this.roll.rumble.frequency.setTargetAtTime(a.rumbleHz * bv.rumble * (1.2 + sp01 * 1.2), t, tc);
     const rev = st.angularSpeed / (2 * Math.PI);
     this.roll.amOsc.frequency.setTargetAtTime(Math.max(0.5, Math.min(40, rev)), t, tc);
     // --- sliding ---
     const slip = Math.min(1, st.slipSpeed / 4) * contact;
     this.slide!.gain.gain.setTargetAtTime(a.slideGain * slip * (0.4 + 0.6 * loadF) * 1.6, t, tc);
     this.slide!.filt.frequency.setTargetAtTime(a.slideHz * (0.8 + 0.5 * slip), t, tc);
-    if (a.squeak) {
-      this.slide!.squealGain.gain.setTargetAtTime(a.squeak * 0.12 * Math.max(0, slip - 0.15) * loadF, t, tc);
-      this.slide!.squeal.frequency.setTargetAtTime(700 + st.slipSpeed * 140, t, tc);
+    const squeak = Math.max(a.squeak ?? 0, bv.squeak * 0.7); // (a rubber ball squeaks on anything when it slides)
+    if (squeak && this.slide!.squeal) {
+      this.slide!.squealGain.gain.setTargetAtTime(squeak * 0.12 * Math.max(0, slip - 0.15) * loadF, t, tc);
+      this.slide!.squeal.frequency.setTargetAtTime((this.ballKind === 'rubber' ? 900 : 700) + st.slipSpeed * 140, t, tc);
     }
     // --- wind ---
     const air = st.contact ? 0 : 1;
@@ -383,7 +400,7 @@ export class AudioEngine {
 
   private onEvent(e: SensoryEvent, st: SensoryState) {
     switch (e.type) {
-      case 'COLLISION_IMPACT': this.impact(e.intensity, e.source === 'obstacle' ? 1.15 : 1); break;
+      case 'COLLISION_IMPACT': this.impact(e.intensity, e.source === 'obstacle' ? 1.15 : 1, e.sharpness); break;
       case 'AIRBORNE_END': if (e.intensity > 0.08) this.impact(e.intensity * 0.9, 0.85); break;
       case 'SURFACE_SEAM_CROSSING': {
         const now = this.ctx!.currentTime;
@@ -418,7 +435,7 @@ export class AudioEngine {
     void st;
   }
 
-  private impact(intensity: number, scale: number) {
+  private impact(intensity: number, scale: number, sharpness?: number) {
     if (this.voices > 10 || !this.mat) return;
     const c = this.ctx!;
     const a = this.mat.acoustic;
@@ -426,6 +443,7 @@ export class AudioEngine {
     const amp = Math.min(1, Math.pow(intensity, 0.8)) * 0.9 * scale;
     const out = c.createGain(); out.gain.value = amp;
     this.send(out, 1.2);
+    if (this.ballKind !== 'steel') { this.ballKnock(out, intensity, sharpness ?? (this.ballKind === 'rubber' ? 0.2 : 0.75)); return; }
     // noise transient
     const n = c.createBufferSource(); n.buffer = this.noise; n.playbackRate.value = 0.8 + Math.random() * 0.6;
     const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = (a.impactModes[0]?.[0] ?? 300) * (2 + Math.random()); nf.Q.value = 0.9;
@@ -451,6 +469,45 @@ export class AudioEngine {
     }
     this.voices++;
     setTimeout(() => { this.voices--; out.disconnect(); }, (longest + 0.1) * 1000);
+  }
+
+  /**
+   * (v19) A rubber or wooden ball's knock. Rubber: a soft, low thump that
+   * drops in pitch as the ball squashes and springs back (its knock lasts ~20
+   * ms), a little of the track ringing under it. Wood: a dry, hollow tock (a
+   * short knock, ~1 ms): a woody click and the ball's own two hollow modes,
+   * then the track's ring, quieter than under steel.
+   */
+  private ballKnock(out: GainNode, intensity: number, sharp: number) {
+    const c = this.ctx!, t = c.currentTime, a = this.mat!.acoustic;
+    let longest = 0.1;
+    const tone = (f0: number, f1: number, dur: number, gain: number, type: OscillatorType = 'sine') => {
+      const o = c.createOscillator(); o.type = type;
+      o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+      const g = c.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+      o.connect(g).connect(out); o.start(t); o.stop(t + dur + 0.02); longest = Math.max(longest, dur);
+    };
+    const hiss = (f: number, q: number, dur: number, gain: number) => {
+      const n = c.createBufferSource(); n.buffer = this.noise!; n.playbackRate.value = 0.8 + Math.random() * 0.4;
+      const nf = c.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = f; nf.Q.value = q;
+      const ng = c.createGain(); ng.gain.setValueAtTime(gain, t); ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      n.connect(nf).connect(ng).connect(out); n.start(t, Math.random() * 2, dur + 0.02); longest = Math.max(longest, dur);
+    };
+    const jitter = () => 0.93 + Math.random() * 0.14;
+    if (this.ballKind === 'rubber') {
+      const dur = 0.07 + 0.06 * (1 - sharp);
+      tone(150 * jitter() * (0.8 + 0.4 * intensity), 52, dur + 0.05, 0.75);           // the squash-and-spring thump
+      hiss(320 + 500 * sharp, 0.7, dur * 0.6, 0.35);                                   // the rubbery slap
+      for (const [f, d] of a.impactModes.slice(0, 2)) tone(f * jitter(), f * 0.98, d * 0.4, 0.12); // the track, barely
+    } else {
+      const click = 0.02 + 0.015 * (1 - sharp);
+      hiss((1100 + 900 * sharp) * jitter(), 2.2, click, 0.9);                          // the woody click
+      tone(430 * jitter(), 410, 0.09 + 0.05 * intensity, 0.42);                       // the hollow body of the ball
+      tone(1180 * jitter(), 1150, 0.05 + 0.03 * intensity, 0.22);
+      for (const [f, d] of a.impactModes) tone(f * jitter(), f * 0.99, d * 0.55, 0.16); // the track, under it
+    }
+    this.voices++;
+    setTimeout(() => { this.voices--; out.disconnect(); }, (longest + 0.12) * 1000);
   }
 
   /**

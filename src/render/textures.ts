@@ -245,6 +245,38 @@ export function ballMaps(skin: string): { map: Texture; roughnessMap: Texture } 
     const rough = mk((u, v) => { const s = (v * segs) % 1; const k = s < 0.12 ? 200 : 110; return [k, k, k, 255]; });
     return { map: tex(colour, true), roughnessMap: tex(rough, false) };
   }
+  if (skin === 'rubber') {
+    // (v19) A red rubber ball: matte, a fine moulding speckle, and two cream stripes
+    // round it (with a cream dot each side) so you can see it spin
+    const hash = (x: number, y: number) => { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); };
+    const stripe = (v: number) => (Math.abs(v - 0.36) < 0.035 || Math.abs(v - 0.64) < 0.035) ? 1 : 0;
+    const spot = (u: number, v: number) => (Math.hypot((u - 0.25) * 2, v - 0.5) < 0.07 || Math.hypot((u - 0.75) * 2, v - 0.5) < 0.07) ? 1 : 0;
+    const colour = mk((u, v) => {
+      if (stripe(v) || spot(u, v)) return [242, 228, 196, 255];
+      const n = 0.92 + 0.08 * hash(Math.floor(u * 400), Math.floor(v * 200));
+      return [Math.round(196 * n), Math.round(34 * n), Math.round(30 * n), 255];
+    });
+    const rough = mk((u, v) => { const k = stripe(v) || spot(u, v) ? 170 : 200 + Math.round(30 * hash(Math.floor(u * 300), Math.floor(v * 150))); return [k, k, k, 255]; });
+    return { map: tex(colour, true), roughnessMap: tex(rough, false) };
+  }
+  if (skin === 'wood') {
+    // (v19) A turned hardwood ball: warm maple, its growth rings swept round the
+    // ball by the lathe, wavy with the grain, a darker band of heartwood, varnished
+    const ringAt = (u: number, v: number) => {
+      const a = u * Math.PI * 2;
+      return v * 9 + 0.28 * Math.sin(a * 2 + v * 5) + 0.1 * Math.sin(a * 5 + v * 13) + 0.04 * Math.sin(a * 13);
+    };
+    const colour = mk((u, v) => {
+      const ring = ringAt(u, v) % 1;
+      const line = Math.pow(1 - Math.min(1, Math.abs(ring - 0.5) * 2), 3);    // the darker late-wood of each year
+      const early = 0.06 * Math.sin(ring * Math.PI * 2);                      // light-to-dark within the year
+      const fleck = 0.97 + 0.03 * Math.sin(u * 700 + v * 1100) * Math.sin(u * 230);
+      const k = (1 - 0.3 * line + early) * fleck;
+      return [Math.min(255, Math.round(228 * k)), Math.min(255, Math.round(158 * k)), Math.min(255, Math.round(88 * k)), 255];
+    });
+    const rough = mk((u, v) => { const ring = ringAt(u, v) % 1; const k = 115 + Math.round(45 * Math.pow(1 - Math.min(1, Math.abs(ring - 0.5) * 2), 3)); return [k, k, k, 255]; });
+    return { map: tex(colour, true), roughnessMap: tex(rough, false) };
+  }
   const tints: Record<string, [number, number, number]> = {
     steel: [235, 238, 242], gold: [255, 205, 120], copper: [240, 160, 120], obsidian: [70, 72, 80], aurora: [180, 230, 255],
   };

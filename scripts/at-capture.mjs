@@ -1,4 +1,4 @@
-// Screenshot at a spot on a course: SHOTS="world:at:name,world:at:name" (headless, slow on SwiftShader).
+// Screenshot at a spot on a course: SHOTS="world:at:name[:wait[:ball]],..." (headless, slow on SwiftShader).
 import puppeteer from 'puppeteer-core';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -16,6 +16,8 @@ for (const spec of (process.env.SHOTS ?? '').split(',').filter(Boolean)) {
   const p = await browser.newPage();
   await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
   p.on('pageerror', (e) => console.log('ERR', e.message));
+  // BALL=rubber|wood (or a 5th field in the spec): which ball to ride
+  { const ball = spec.split(':')[4] ?? process.env.BALL; if (ball) await p.evaluateOnNewDocument((b) => { try { localStorage.setItem('gb.ball', b); } catch {} }, ball); }
   await p.goto(`http://127.0.0.1:${port}/?play=${world}&mode=keyboard&quality=low&fixed=1&at=${at}&v=${process.env.V ?? 24}${process.env.AUTO ? '&auto=1' : ''}${process.env.INSANE ? '&insane=1' : ''}`, { waitUntil: 'load' });
   if (process.env.DROP) {
     // knock the ball off the side of the gutter (to see the safety net catch it)

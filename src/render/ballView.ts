@@ -3,6 +3,7 @@ import {
   Mesh, MeshPhysicalMaterial, PointLight, Points, PointsMaterial, RingGeometry, ShaderMaterial, SphereGeometry, Vector3, Matrix4, Quaternion,
 } from 'three';
 import type { BallPhysics } from '../physics/ball';
+import type { BallId } from '../physics/balls';
 import { ballMaps } from './textures';
 import { TractorBeam } from './beam';
 
@@ -34,6 +35,7 @@ export function heatColor(h: number, out: Color): Color {
 
 /** Steel ball + magnetic tractor beam + optional rolling trail. */
 const DARK_CHROME = new Color(0x22262e);
+const SQ_UP = new Vector3(0, 1, 0), SQ_Q = new Quaternion(), SQ_M = new Matrix4(), SQ_M2 = new Matrix4(), SQ_S = new Matrix4();
 
 export class BallView {
   readonly group = new Group();
@@ -147,13 +149,33 @@ export class BallView {
     this.radius = radius;
   }
 
-  setSkin(skin: string) {
-    const maps = ballMaps(skin);
+  /** What the ball is made of (v19): steel, rubber or wood. A metal tint skin only dresses steel; the roly-poly fits any ball. */
+  private kind: BallId = 'steel';
+  private skin = 'steel';
+  setKind(kind: BallId) { this.kind = kind; this.applyLook(); }
+  setSkin(skin: string) { this.skin = skin; this.applyLook(); }
+  private applyLook() {
+    const metal = this.kind === 'steel';
+    const look = this.skin === 'rolypoly' ? 'rolypoly' : metal ? this.skin : this.kind;
+    const maps = ballMaps(look);
     const m = this.ball.material as MeshPhysicalMaterial;
     m.map = maps.map; m.roughnessMap = maps.roughnessMap;
-    m.metalness = skin === 'rolypoly' ? 0.15 : 1;
-    m.clearcoat = skin === 'rolypoly' ? 0.9 : 0.6;
+    if (look === 'rolypoly') { m.metalness = 0.15; m.clearcoat = 0.9; m.roughness = 1; }
+    else if (this.kind === 'rubber') { m.metalness = 0; m.roughness = 1; m.clearcoat = 0.12; m.clearcoatRoughness = 0.5; }
+    else if (this.kind === 'wood') { m.metalness = 0; m.roughness = 1; m.clearcoat = 0.45; m.clearcoatRoughness = 0.18; } // varnished
+    else { m.metalness = 1; m.roughness = 1; m.clearcoat = 0.6; m.clearcoatRoughness = 0.05; }
     m.needsUpdate = true;
+  }
+  /**
+   * SQUASH: a rubber ball flattens against what it hits for the length of the
+   * knock and springs back (the cradle's rubber does this too). amount 0..1.
+   */
+  private squash = 0;
+  private squashN = new Vector3(0, 1, 0);
+  knock(intensity: number, normal: Vector3) {
+    if (this.kind !== 'rubber') return;
+    const a = Math.min(0.32, 0.08 + intensity * 0.3);
+    if (a > this.squash) { this.squash = a; this.squashN.copy(normal); }
   }
 
   private radius = 0.75;
@@ -177,14 +199,27 @@ export class BallView {
   update(b: BallPhysics, dt: number, time: number) {
     {
       const tk = b.track.tubeAt(b.proj.s);
-      const want = Math.max(0, Math.min(1, (this.worldLum - 0.33) / 0.18)) * (1 - tk);
+      // (only polished steel mirrors the world away; rubber and wood keep their colour)
+      const want = this.kind === 'steel' ? Math.max(0, Math.min(1, (this.worldLum - 0.33) / 0.18)) * (1 - tk) : 0;
       this.darkMix += (want - this.darkMix) * Math.min(1, dt * 4);
       const m = this.ball.material as MeshPhysicalMaterial;
       m.color.setRGB(1, 1, 1).lerp(DARK_CHROME, this.darkMix);
-      m.envMapIntensity = 1.25 - 0.75 * this.darkMix;
+      m.envMapIntensity = this.kind === 'steel' ? 1.25 - 0.75 * this.darkMix : this.kind === 'wood' ? 0.4 : 0.45;
     }
     this.ball.position.copy(b.p);
     this.ball.quaternion.copy(b.q);
+    // rubber squash: flatten along the hit, bulge round it, spring back in ~70 ms
+    if (this.squash > 0.002) {
+      const s = this.squash, n = this.squashN;
+      SQ_Q.setFromUnitVectors(SQ_UP, n);
+      SQ_M.makeRotationFromQuaternion(SQ_Q).multiply(SQ_S.makeScale(1 + s * 0.5, 1 - s, 1 + s * 0.5)).multiply(SQ_M2.makeRotationFromQuaternion(SQ_Q.invert()));
+      SQ_M.multiply(SQ_M2.makeRotationFromQuaternion(b.q));
+      SQ_M.setPosition(b.p.x - n.x * s * this.radius * 0.6, b.p.y - n.y * s * this.radius * 0.6, b.p.z - n.z * s * this.radius * 0.6);
+      this.ball.matrixAutoUpdate = false;
+      this.ball.matrix.copy(SQ_M);
+      this.ball.matrixWorldNeedsUpdate = true;
+      this.squash *= Math.exp(-dt * 38);
+    } else if (!this.ball.matrixAutoUpdate) { this.ball.matrixAutoUpdate = true; this.squash = 0; }
     this.updateHeat(b, dt, time);
     this.glow.position.copy(b.p);
     this.light.position.copy(b.p);
@@ -219,7 +254,8 @@ export class BallView {
 
   private updateHeat(b: BallPhysics, dt: number, time: number) {
     const sp = b.v.length();
-    const target = b.contact ? Math.max(0, Math.min(1, (sp - HEAT.coldBelow) / (HEAT.whiteAt - HEAT.coldBelow))) : 0;
+    // (only steel goes white hot; rubber and wood don't glow)
+    const target = this.kind === 'steel' && b.contact ? Math.max(0, Math.min(1, (sp - HEAT.coldBelow) / (HEAT.whiteAt - HEAT.coldBelow))) : 0;
     if (target > this.heat) this.heat += (target - this.heat) * Math.min(1, dt * HEAT.heatRate);
     else this.heat += (target - this.heat) * Math.min(1, dt * (b.contact ? HEAT.coolRate : HEAT.airCool));
     const h = this.heat;

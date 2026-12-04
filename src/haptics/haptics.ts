@@ -110,6 +110,10 @@ export class HapticEngine {
     this.driver.pulse(ms, Math.min(1, intensity * this.intensity));
   }
 
+  /** (v19) A rubber ball soaks up the track's texture; a wooden one a little. */
+  private ballDamp = 1;
+  setBall(id: string) { this.ballDamp = id === 'rubber' ? 0.45 : id === 'wood' ? 0.85 : 1; }
+
   update(st: SensoryState, events: SensoryEvent[], dt: number) {
     this.budget = Math.min(0.3, this.budget + dt * 0.25);
     if (!this.mat) return;
@@ -118,7 +122,14 @@ export class HapticEngine {
     for (const e of events) {
       switch (e.type) {
         case 'COLLISION_IMPACT':
-          if (e.intensity > 0.08) this.fire(12 + 30 * e.intensity * h.impactScale, e.intensity, 3);
+          if (e.intensity > 0.08) {
+            // (v19) a rubber ball's knock is a long soft thud, a wooden one's a short tap
+            // (steel's is the tuned pulse, unchanged); length from how long the knock lasted
+            if (e.ball && e.ball !== 'steel' && e.sharpness != null) {
+              const sh = e.sharpness;
+              this.fire((12 + 30 * e.intensity * h.impactScale) * (0.55 + 0.9 * (1 - sh)), e.intensity * (0.65 + 0.35 * sh), 3);
+            } else this.fire(12 + 30 * e.intensity * h.impactScale, e.intensity, 3);
+          }
           break;
         case 'AIRBORNE_END':
           if (e.intensity > 0.1) this.fire(10 + 24 * e.intensity * h.impactScale, e.intensity, 3);
@@ -143,7 +154,7 @@ export class HapticEngine {
     }
     // Continuous rolling texture -> sparse micro-pulses (never continuous buzz)
     if (st.contact && h.rollTexture > 0.05 && st.speed > 3) {
-      const roughness = h.rollTexture * Math.min(1, st.speed / 25) * Math.min(1.5, Math.sqrt(Math.max(0, st.normalAccel) / 9.81));
+      const roughness = h.rollTexture * this.ballDamp * Math.min(1, st.speed / 25) * Math.min(1.5, Math.sqrt(Math.max(0, st.normalAccel) / 9.81));
       const slide = st.rollingState === 'rolling' ? 1 : 1.4;
       this.rollTimer -= dt * roughness * slide * 9;
       if (this.rollTimer <= 0) {

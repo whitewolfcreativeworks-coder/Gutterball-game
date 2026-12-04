@@ -18,6 +18,8 @@ export interface GhostRun {
   date: number;        // when it was run (ms since epoch)
   falls: number;
   pts: Float32Array;   // x,y,z per sample, sample k at t = k / GHOST_HZ
+  /** (v19) Which ball ran it (steel when missing: runs saved before there were others). */
+  ball?: string;
 }
 
 export class GhostRecorder {
@@ -109,7 +111,7 @@ export function decodeGhost(data: string, meta: Omit<GhostRun, 'pts'>): GhostRun
 }
 
 /** Saved runs: the 10 fastest per course, kept on this device. */
-export interface SavedRunMeta { course: string; time: number; date: number; falls: number; }
+export interface SavedRunMeta { course: string; time: number; date: number; falls: number; ball?: string; }
 interface Stored extends SavedRunMeta { data: string; }
 
 export class GhostStore {
@@ -132,7 +134,7 @@ export class GhostStore {
   /** Save a run; returns its rank (1 = fastest) or 0 if it isn't one of the 10 best (or didn't fit). */
   save(g: GhostRun): number {
     const list = this.read(g.course).filter((s) => s.date !== g.date);
-    const entry: Stored = { course: g.course, time: g.time, date: g.date, falls: g.falls, data: encodeGhost(g) };
+    const entry: Stored = { course: g.course, time: g.time, date: g.date, falls: g.falls, ...(g.ball && g.ball !== 'steel' ? { ball: g.ball } : {}), data: encodeGhost(g) };
     list.push(entry);
     list.sort((a, b) => a.time - b.time);
     const kept = list.slice(0, MAX_SAVED);
