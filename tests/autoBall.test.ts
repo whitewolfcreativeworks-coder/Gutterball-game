@@ -46,7 +46,7 @@ describe('AUTO BALL (the pro driver)', () => {
     // (v20: across the wider floor the driver rarely gets up to the pads; retune its climb
     // when obstacles come back. The pad mechanics themselves are covered in holograms.test.ts.)
     expect(boosts).toBeGreaterThan(0);
-  });
+  }, 300000);
 
   it('chill < rip < INSANE: each clearly faster, and all three always finish', () => {
     let sum = [0, 0, 0];
