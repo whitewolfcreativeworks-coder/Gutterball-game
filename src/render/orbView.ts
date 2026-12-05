@@ -49,7 +49,7 @@ const orbFrag = /* glsl */ `
       bead = smoothstep(1.0, 0.86, r);
     }
     vec3 c = col * halo + beadCol * bead;
-    gl_FragColor = vec4(c * vAlpha, 1.0);
+    gl_FragColor = vec4(c * vAlpha * 1.8, 1.0); // (bright past white: the bloom makes them shine)
   }`;
 const sparkVert = /* glsl */ `
   attribute float aLife;

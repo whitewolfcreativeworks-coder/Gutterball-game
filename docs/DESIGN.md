@@ -22,6 +22,15 @@ The two harder stars pull against each other: speed makes the orbs harder to hol
 | The open gutter | 5.6 m of floor | **8.8 m** (`GAME.openWiden`): room to carve, and room for three balls side by side. It narrows smoothly into every pipe as the walls curl closed, so the pipes and their solved splits and merges keep exactly the shape they had. |
 | Something to do | ride | **orbs, streak, FLOW, stars** |
 
+## v21: the rim, the width, the look
+
+- **The ball never rises above the rim.** (Founder: "the ball can't go any higher than the top of the ball to the top of the rim of the gutter ... we can concentrate on real racing.") The lid is now at the line from one wall's top to the other's: the top of the ball can touch it, never pass it. It only stops the rise and never throws the ball back down, so a hop under the rim still floats to the top of its arc. Over the mouth of a pipe the rim is the end of the curling wall, so the lid rises smoothly as the pipe closes. A double jump can't take you higher now, so instead it **floats** you for about half a second, stretching a jump over a gap. Every designed gap jump still clears, except one taken at a crawl (14 m/s) on Wood.
+- **Wider, for real.** 12 m of floor, 19 m wall to wall (it was 5.6 and 12.8 before v20, 8.8 and 16 in v20). It narrows gently back to the designed width over about 60 m before every pipe, split and merge.
+- **A neon rim line** glows along the top of each wall in the world's colour, with pulses streaming past: the edge you can't rise past, made visible. FLOW turns it pink.
+- **Bloom, the glow Unreal is known for,** is now tuned so anything brighter than white glows (orbs, the rim lines, lamps, the beam) while daylight and sunlit surfaces stay crisp.
+- **Covered tunnels are vaulted:** a planked arch with timber ribs, lanterns and a warm strip of light along the crown, under a pitched roof. They used to be a flat ceiling the sun never reached, which read as a black slab.
+- **The ribs over the open gutter are back.** v20's widening had switched them off by mistake.
+
 ## The orbs (`src/game/orbs.ts`)
 
 **Strings, not a carpet.** Orbs come in strings of 5-9, 10 m apart, with 40-90 m of clear gutter between strings. The ball runs 50-120 m/s, so that's 5-12 orbs a second: a rapid run of rising plings, then a breath to line up the next string. There are roughly 150-200 orbs on each main course, plus more on the alternate routes.

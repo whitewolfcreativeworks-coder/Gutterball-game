@@ -168,6 +168,8 @@ export class BallPhysics {
   /** (v20) Seconds of FLOW left (a full orb meter, game/orbs.ts), and the speed it carries you up to. */
   flowTime = 0;
   flowTarget = 0;
+  /** (v21) Seconds of float left from a double jump: under the rim lid it stretches a jump, it can't lift it higher. */
+  floatTime = 0;
   material: MaterialProfile;
 
   // Contact state
@@ -287,7 +289,7 @@ export class BallPhysics {
     this.steerSmooth = 0;
     this.brakeLeft = 0; this.sinceBrake = 99;
     this.pushCombo = 0; this.comboTimer = 0; this.turboCharge = 0; this.turboArmed = false; this.turboTime = 0;
-    this.flowTime = 0;
+    this.flowTime = 0; this.floatTime = 0;
   }
 
   /**
@@ -421,7 +423,14 @@ export class BallPhysics {
     // pull toward the gutter floor, growing with speed and easing in over the
     // first moment (a hop still feels like a hop). No beam needed to come down.
     // (the beam, when held, does its own controlled pulling: no doubling up)
-    if (!this.netLift && !this.magnetActive && this.sinceContact > tu.coyoteTime && tu.airWeight > 0) {
+    // (v21) a double jump's float: under the rim it can't take you higher, so it holds
+    // you up instead, nearly weightless for a moment: a short jump stretched over a pit
+    if (this.floatTime > 0) {
+      this.floatTime -= dt;
+      if (this.contact) this.floatTime = 0;
+      else acc.addScaledVector(WORLD_UP, tu.gravity * 0.8 * Math.min(1, this.floatTime / 0.15 + 0.2));
+    }
+    if (!this.netLift && !this.magnetActive && this.floatTime <= 0 && this.sinceContact > tu.coyoteTime && tu.airWeight > 0) {
       const inPipe = this.track.tubeAt(pr.s) > 0.5;
       // (a designed gap jump keeps the flight it was built for)
       let nearGap = false;
@@ -748,6 +757,7 @@ export class BallPhysics {
       this.w.addScaledVector(pr.R, 18); // forward flip
       this.magnetSuppress = 0.18;
       this.jumpTimer = tu.jumpCooldown;
+      this.floatTime = 0.55;
       this.emit('DOUBLE_JUMP', 1, tu.jumpSpeed * 1.05);
     }
 
@@ -1295,8 +1305,16 @@ export class BallPhysics {
    * the lid is the roof, so you go through, not over. Pipes hold you anyway.
    * Where two gutters share a hollow (a fork or a merge) the lid stands aside
    * so you can roll from one into the other.
+   *
+   * (v21, founder 2026-12-04: "the ball can't go any higher than the top of the
+   * ball to the top of the rim of the gutter. That'll keep all that crazy noise
+   * out, and we can concentrate on real racing.") The lid is now AT THE RIM:
+   * the top of the ball never rises above the line from one wall's top to the
+   * other's (`LID.over` = how far the ball's top may go past it: 0). Over the
+   * mouth of a pipe the rim is the end of the curling wall, so the lid rises
+   * smoothly as the pipe closes over you.
    */
-  static readonly LID = { over: 1.6 };
+  static readonly LID = { over: 0 };
   /** What the lid/sides did this step (diagnostics: 'lid', 'side', or ''). */
   contained = '';
   private containBall(dt: number) {
@@ -1313,7 +1331,7 @@ export class BallPhysics {
     }
     const r = this.tune.radius;
     const prof = tr.profileAt(pr.s), W = prof.a + prof.rc;
-    const [wl, wr] = tr.wallsAt(pr.s);
+    let [wl, wr] = tr.wallsAt(pr.s);
     let top = Math.max(wl, wr, prof.H);
     // (v17) where a built-up wall ends (a vert ramp tapering back down), the lid
     // comes down no faster than the ball can: it follows the highest wall of the
@@ -1323,17 +1341,23 @@ export class BallPhysics {
     // instead (v18; switching the lid off let a roof-rider sail out over the
     // wall). Over a designed gap jump the lid sits high, so the jump keeps the
     // arc it was built for.
-    let lidOver: number = BallPhysics.LID.over;
+    const lidOver: number = BallPhysics.LID.over;
     let afterTube = false;
-    if (pr.y > prof.H) {
+    if (pr.y > prof.H - r - 6) {
+      // (a built-up wall tapering away: each side's rim is the highest it's been over
+      // the last stretch you covered, so the lid never shoves you down out of a wall ride)
       const look = Math.min(90, 10 + this.v.length() * 0.7);
       for (let d = 4; d <= look; d += 4) {
-        const [a1, b1] = tr.wallsAt(pr.s - d); top = Math.max(top, a1, b1);
-        if (tr.tubeAt(pr.s - d) > 0.3) afterTube = true;
+        const [a1, b1] = tr.wallsAt(pr.s - d); wl = Math.max(wl, a1); wr = Math.max(wr, b1); top = Math.max(top, a1, b1);
+        if (pr.y > prof.H && tr.tubeAt(pr.s - d) > 0.3) afterTube = true;
       }
-      for (let d = -24; d <= 60; d += 6) if (tr.isGap(pr.s + d)) { lidOver = 6; break; }
     }
-    const cap = tr.isTunnel(pr.s) ? prof.H - r - 0.02 : top + lidOver;
+    // the rim line across the gutter (each wall's top, plus the curl of a pipe's mouth)
+    const curl = tr.tubeAt(pr.s);
+    const lift = curl > 0 ? W * Math.sin(curl * Math.PI / 2) : 0;
+    const u = Math.max(0, Math.min(1, (pr.x + W) / (2 * W)));
+    const rim = wl + (wr - wl) * u + lift;
+    const cap = tr.isTunnel(pr.s) ? prof.H - r - 0.02 : rim - r + lidOver; // (the ball's centre, with its top at the rim)
     let moved = false;
     if (afterTube) {
       // back toward the gutter: down toward the wall top and in toward the middle,
@@ -1354,11 +1378,13 @@ export class BallPhysics {
     const vu = this.v.dot(pr.U);
     // (the zone deepens for a ball racing up a tall wall, so even that is eased
     // to a stop over the last few metres instead of hitting the cap)
-    const soft = tr.isTunnel(pr.s) ? 0 : Math.max(lidOver, Math.min(12, vu > 0 ? (vu * vu) / 160 : 0));
-    if (soft > 0 && pr.y > cap - soft) {
+    const soft = tr.isTunnel(pr.s) ? 0 : Math.max(0.6, Math.min(6, vu > 0 ? (vu * vu) / 160 : 0));
+    // (v21: it only ever stops the rise, never throws the ball back down: under the
+    // rim a ball floats to the top of its arc and gravity takes it from there)
+    if (soft > 0 && pr.y > cap - soft && vu > 0) {
       const depth = pr.y - (cap - soft);
-      const a = this.tune.gravity * 10 * depth + 8 * Math.max(0, vu);
-      this.v.addScaledVector(pr.U, -a * dt);
+      const a = this.tune.gravity * 10 * depth + 8 * vu;
+      this.v.addScaledVector(pr.U, -Math.min(vu, a * dt));
       this.contained = 'lid';
     }
     const hard = cap;

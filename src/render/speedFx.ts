@@ -70,10 +70,25 @@ export class SpeedEffects {
           if (any(isnan(c)) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0);
           gl_FragColor = vec4(clamp(c.rgb, 0.0, 48.0), 1.0); }`,
     }));
-    this.bloom = new UnrealBloomPass(new Vector2(256, 256), 0.32, 0.25, 0.96);
+    // (v21: a proper glow, the look Unreal is known for: the orbs, the beam, the neon
+    // rim, the fractals and the lights shine; the threshold stays high enough that
+    // sunlit surfaces and the sky don't)
+    this.bloom = new UnrealBloomPass(new Vector2(256, 256), SpeedEffects.BLOOM.strength, SpeedEffects.BLOOM.radius, SpeedEffects.BLOOM.threshold);
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.pass);
     this.composer.addPass(new OutputPass());
+  }
+  static readonly BLOOM = (() => {
+    const b = { strength: 0.85, radius: 0.55, threshold: 1.3 }; // (only what's brighter than white glows: lights, not daylight)
+    // (?bloom=strength,radius,threshold for tuning)
+    try { const q = new URLSearchParams(location.search).get('bloom'); if (q) { const [s, r, t] = q.split(',').map(Number); if (s >= 0) b.strength = s; if (r >= 0) b.radius = r; if (t >= 0) b.threshold = t; } } catch { /* headless */ }
+    return b;
+  })();
+  /** The glow, eased: `boost` 0..1 (FLOW) lifts it. */
+  private glow = 0;
+  setGlow(boost: number, dt: number) {
+    this.glow += (boost - this.glow) * Math.min(1, dt * 3);
+    this.bloom.strength = SpeedEffects.BLOOM.strength * (1 + 0.6 * this.glow);
   }
   setScene(scene: Scene, camera: Camera) { this.renderPass.scene = scene; this.renderPass.camera = camera; }
   setSize(w: number, h: number) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }

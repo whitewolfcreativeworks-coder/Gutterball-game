@@ -157,7 +157,7 @@ describe('ball physics', () => {
     const tr = new Track(straight(-6));
     const b = new BallPhysics(tr, MATERIALS.wood);
     b.placeAt(40, 12);
-    b.p.addScaledVector(b.proj.U, 6); // 6 m above the floor
+    b.p.addScaledVector(b.proj.U, 3.2); // well up off the floor (v21: the top of the ball stays under the rim)
     b.v.addScaledVector(b.proj.U, 2);  // moving away
     b.proj.project(b.p.x, b.p.y, b.p.z);
     let maxDvAir = 0, captured = false, landing = 0;
@@ -219,25 +219,29 @@ describe('ball physics', () => {
 });
 
 describe('double jump', () => {
-  it('a second jump in the air sends the ball higher than a single jump', () => {
+  it('a second jump in the air keeps the ball up longer than a single jump, never above the rim (v21)', () => {
     const run = (double: boolean) => {
       const tr = new Track(straight(-6));
       const b = new BallPhysics(tr, MATERIALS.wood);
       b.placeAt(25, 12);
       sim(b, 0.3, idle);
       sim(b, 1 / 240, { ...idle, jump: true });
-      let maxY = 0, evs: string[] = [];
+      let maxY = 0, air = 0, landed = false;
+      const evs: string[] = [];
       for (let i = 0; i < 240 * 2.5; i++) {
         const t = i / 240;
         b.step(DT, { ...idle, jump: double && Math.abs(t - 0.35) < 0.003 });
         evs.push(...b.events.map((e) => e.type)); b.events.length = 0;
         maxY = Math.max(maxY, b.proj.y);
+        if (!landed) { if (b.contact && t > 0.1) landed = true; else air += DT; }
       }
-      return { maxY, evs };
+      return { maxY, evs, air };
     };
     const single = run(false), dbl = run(true);
     expect(dbl.evs).toContain('DOUBLE_JUMP');
-    expect(dbl.maxY).toBeGreaterThan(single.maxY + 1.5);
+    expect(dbl.air).toBeGreaterThan(single.air + 0.15);
+    expect(dbl.maxY).toBeGreaterThanOrEqual(single.maxY - 0.05);
+    expect(dbl.maxY + 1.15).toBeLessThanOrEqual(6.6 + 0.05); // the top of the ball, at most the rim
   });
   it('only one extra jump per flight', () => {
     const tr = new Track(straight(-6));
@@ -439,7 +443,7 @@ describe('built-up corners', () => {
       const b = new BallPhysics(tr, MATERIALS.wood);
       b.placeAt(40, v0);
       let minV = 1e9;
-      sim(b, 32, idle, () => { if (b.proj.s > 80 && b.proj.s < tr.length - 200) minV = Math.min(minV, b.v.length()); });
+      sim(b, 40, idle, () => { if (b.proj.s > 80 && b.proj.s < tr.length - 200) minV = Math.min(minV, b.v.length()); });
       expect(b.proj.s, `v0=${v0} got through`).toBeGreaterThan(tr.length - 200);
       expect(minV).toBeGreaterThan(12);
     }

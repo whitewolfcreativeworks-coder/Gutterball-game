@@ -1,6 +1,6 @@
 import {
   BoxGeometry, BackSide, Object3D, ShaderMaterial, UniformsLib, MeshBasicMaterial, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4,
-  Mesh, MeshStandardMaterial, MeshPhysicalMaterial, Quaternion, Vector3, Color, CanvasTexture, SRGBColorSpace, PlaneGeometry, TorusGeometry, AdditiveBlending, EdgesGeometry, LineSegments, LineBasicMaterial, RepeatWrapping,
+  Mesh, MeshStandardMaterial, MeshPhysicalMaterial, Quaternion, Vector3, Color, CanvasTexture, SRGBColorSpace, PlaneGeometry, TorusGeometry, AdditiveBlending, EdgesGeometry, LineSegments, LineBasicMaterial, RepeatWrapping, type Material,
 } from 'three';
 import { TrackProjector, NET, splitFill, type Track } from '../track/track';
 import { profileRing, halfWidth } from '../track/profile';
@@ -223,6 +223,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   // ---- Ribs arching over the gutter: they stream past and sell the speed ----
   g.add(buildRibs(track, mat, theme));
 
+  // ---- (v21) Neon rim lines along the wall tops: the edge the ball can't rise past ----
+  { const rim = buildRimLights(track, theme); if (rim) { g.add(rim); g.userData.rim = (rim.material as ShaderMaterial).uniforms; } }
+
   // ---- Supports / trestles ----
   g.add(buildSupports(track, mat, groundHeight, allTracks ?? [track]));
 
@@ -253,7 +256,6 @@ export const RIB_SPACING = 7;
 
 function buildRibs(track: Track, mat: MaterialProfile, theme: { a: number }) {
   const prof = track.profile;
-  const W = halfWidth(prof) + prof.th * 0.5;
   const geo = new TorusGeometry(1, 0.05, 6, 28, Math.PI);
   const m = new MeshStandardMaterial({
     color: mat.visual.surface === 'wood' ? 0x7a5230 : new Color(mat.visual.tint).multiplyScalar(0.7),
@@ -265,12 +267,14 @@ function buildRibs(track: Track, mat: MaterialProfile, theme: { a: number }) {
   for (let s = 20; s < track.length - 70; s += RIB_SPACING) {
     const i = Math.round(s / track.ds);
     if (track.gap[i] || track.tunnel[i] || track.openSky[i] || track.tubeK[i] > 0) continue; // keep fork zones and tubes clear
-    if (Math.max(track.wallL[i], track.wallR[i]) > prof.H + 0.4 || track.widen[i] > 1.02) continue; // no arches over built-up corners or bowls
+    // (no arches over built-up corners or designed bowls; v21: the wide open gutter
+    // itself does get them again, as wide as it is)
+    if (Math.max(track.wallL[i], track.wallR[i]) > prof.H + 0.4 || track.widen[i] > track.openWidenAt(i) + 0.02) continue;
     track.sample(i, P, T, U, R);
     if (U.y < 0.45) continue; // keep loops open
     // torus lies in its XY plane: x across (R), y up (U), scaled into a flat arch
     const basis = new Matrix4().makeBasis(R, U, T.clone().negate());
-    basis.scale(new Vector3(W, archH, 1));
+    basis.scale(new Vector3(halfWidth(track.profileAt(s)) + prof.th * 0.5, archH, 1));
     basis.setPosition(P.clone().addScaledVector(U, prof.H + prof.th));
     mats.push(basis);
   }
@@ -439,10 +443,10 @@ function buildSupports(track: Track, mat: MaterialProfile, groundHeight: (x: num
   let li = 0, ci = 0;
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   const m4 = new Matrix4(), q = new Quaternion(), sc = new Vector3(), pos = new Vector3();
-  const W = halfWidth(track.profile) + track.profile.th * 0.5;
   for (let s = 10; s < track.length; s += spacing) {
     const i = Math.round(s / track.ds);
     if (track.gap[i]) continue;
+    const W = halfWidth(track.profileAt(s)) + track.profile.th * 0.5;
     track.sample(i, P, T, U, R);
     if (U.y < 0.6) continue; // no legs under loops / steep banks — those are self-supporting
     const bottom = P.clone().addScaledVector(U, -track.profile.th);
@@ -493,76 +497,191 @@ function buildSupports(track: Track, mat: MaterialProfile, groundHeight: (x: num
   return g;
 }
 
+/**
+ * COVERED TUNNELS (v21). Founder, 2026-12-04: the roof "doesn't feel arched.
+ * Doesn't feel like an archway above your head. It just feels like a
+ * blackness." (It was a flat plank ceiling that the sun never reached, and it
+ * was still the width of the old, narrower gutter.)
+ *
+ * Now the roof is a vault: an elliptical arch from the top of one wall to the
+ * other, about half the gutter's width high, planked along its length. Curved
+ * timber ribs cross it every few metres (they stream past overhead, so you feel
+ * the speed), and a warm strip of light runs along the crown with lanterns on
+ * the ribs. The planks carry their own soft glow so the vault is never a black
+ * slab, whatever the sun is doing. Outside, a pitched shingle roof on posts.
+ * The ball never reaches any of it: the lid holds it under the rim (v21).
+ */
+/**
+ * NEON RIM LINES (v21). A thin band of light along the top of each wall of the
+ * open gutter, in the world's own glow colour, with pulses of light streaming
+ * past: the holographic edge of the course. It's also the rule made visible:
+ * the top of the ball never rises above this line. Fades out into the pipes.
+ * The bloom makes it glow. `uniforms`: uTime, uFlow (FLOW turns it hot pink).
+ */
+function buildRimLights(track: Track, theme: { a: number }): Mesh | null {
+  const pos: number[] = [], sArr: number[] = [], fade: number[] = [], idx: number[] = [];
+  const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
+  const prev: [number, number] = [-1, -1];
+  for (let i = 0; i < track.n; i += 2) {
+    const tk = track.tubeK[i];
+    if (tk > 0.35 || track.gap[i] || track.tunnel[i]) { prev[0] = prev[1] = -1; continue; }
+    track.sample(i, P, T, U, R);
+    const s = i * track.ds, p = track.profileAt(s), W = p.a + p.rc - 0.03;
+    const f = 1 - tk / 0.35;
+    for (const [k, side] of [[0, -1], [1, 1]] as const) {
+      const top = side < 0 ? track.wallL[i] : track.wallR[i];
+      const b = pos.length / 3;
+      for (const y of [top - 0.32, top + 0.02]) {
+        pos.push(P.x + R.x * side * W + U.x * y, P.y + R.y * side * W + U.y * y, P.z + R.z * side * W + U.z * y);
+        sArr.push(s); fade.push(f);
+      }
+      if (prev[k] >= 0) idx.push(prev[k], b, prev[k] + 1, prev[k] + 1, b, b + 1);
+      prev[k] = b;
+    }
+  }
+  if (!idx.length) return null;
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+  geo.setAttribute('aS', new BufferAttribute(new Float32Array(sArr), 1));
+  geo.setAttribute('aFade', new BufferAttribute(new Float32Array(fade), 1));
+  geo.setIndex(idx);
+  const m = new ShaderMaterial({
+    transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, toneMapped: false,
+    uniforms: { uTime: { value: 0 }, uFlow: { value: 0 }, uColor: { value: new Color(theme.a).lerp(new Color(0xffffff), 0.15) }, uFlowColor: { value: new Color(0xff4fd8) } },
+    vertexShader: `attribute float aS; attribute float aFade; varying float vS; varying float vFade; varying float vDist;
+      void main(){ vS = aS; vFade = aFade; vec4 mv = modelViewMatrix * vec4(position, 1.0); vDist = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float uTime; uniform float uFlow; uniform vec3 uColor; uniform vec3 uFlowColor; varying float vS; varying float vFade; varying float vDist;
+      void main(){
+        float ph = vS * 0.045 + uTime * (1.2 + 2.0 * uFlow);
+        float pulse = pow(0.5 + 0.5 * sin(ph * 6.2832), 10.0);
+        float far = clamp(1.0 - (vDist - 220.0) / 260.0, 0.0, 1.0) * clamp((vDist - 1.5) / 6.0, 0.0, 1.0);
+        vec3 col = mix(uColor, uFlowColor, uFlow) * (0.9 + 2.2 * pulse);
+        gl_FragColor = vec4(col * vFade * far * 1.35, 1.0);
+      }`,
+  });
+  const mesh = new Mesh(geo, m);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  return mesh;
+}
+
+const ARCH_SEG = 14;
 function buildRoofs(track: Track, mat: MaterialProfile) {
-  // Covered-bridge roof as a flat, rideable deck: its top is exactly where the
-  // physics roof is (H + 2.5 * th), so a ball that double-jumps up rolls on it.
   const g = new Group();
   const prof = track.profile;
-  const W = halfWidth(prof) + prof.th;
-  const top = prof.H + prof.th * 2.5;
+  const wood = mat.visual.surface === 'wood';
   const maps = surfaceMaps(mat.visual.surface, mat.visual.tint);
-  const deckMat = new MeshStandardMaterial({ map: maps.map, normalMap: maps.normalMap, roughnessMap: maps.roughnessMap, roughness: 1, color: 0xd8c0a0, side: DoubleSide });
-  const underMat = new MeshStandardMaterial({ color: mat.visual.surface === 'wood' ? 0x4a3018 : 0x555555, roughness: 0.95, side: DoubleSide });
-  const postMat = new MeshStandardMaterial({ color: 0x4a3018, roughness: 0.9 });
+  const vaultMat = new MeshStandardMaterial({
+    map: maps.map, normalMap: maps.normalMap, roughness: 0.85, color: wood ? 0xe0c8a8 : 0xd0d0d0, side: DoubleSide,
+    emissive: wood ? 0x6a4424 : 0x3a3f48, emissiveMap: maps.map, emissiveIntensity: 0.55,
+  });
+  const roofMat = new MeshStandardMaterial({ map: maps.map, normalMap: maps.normalMap, roughness: 1, color: wood ? 0x8a6a4a : 0x8a8a8a, side: DoubleSide });
+  const ribMat = new MeshStandardMaterial({ color: wood ? 0x5a3a1c : 0x4a4e56, roughness: 0.8, emissive: wood ? 0x2a1606 : 0x15181c, emissiveIntensity: 1 });
+  // (lights brighter than white, so the bloom makes them glow)
+  const glowMat = new MeshBasicMaterial({ color: new Color(wood ? 0xffc27a : 0x9fe8ff).multiplyScalar(1.7), transparent: true, opacity: 0.95, blending: AdditiveBlending, depthWrite: false, toneMapped: false });
+  const lampMat = new MeshBasicMaterial({ color: new Color(wood ? 0xffd9a0 : 0xd8f6ff).multiplyScalar(3), toneMapped: false });
+  const postMat = new MeshStandardMaterial({ color: wood ? 0x4a3018 : 0x50545c, roughness: 0.9 });
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
-  const dPos: number[] = [], dUv: number[] = [], dIdx: number[] = [];
-  const uPos: number[] = [], uIdx: number[] = [];
-  const postGeo = new BoxGeometry(0.3, 1, 0.3);
-  const railGeo = new BoxGeometry(0.18, 0.5, 1);
-  const posts: Matrix4[] = [], rails: Matrix4[] = [];
-  let prev = -1, prevU = -1;
-  const xs = [-W, -W * 0.5, 0, W * 0.5, W];
+  const vPos: number[] = [], vUv: number[] = [], vIdx: number[] = [];
+  const rPos: number[] = [], rUv: number[] = [], rIdx: number[] = [];
+  const sPos: number[] = [], sIdx: number[] = [];
+  const ribs: Matrix4[] = [], lamps: Matrix4[] = [], posts: Matrix4[] = [];
+  // one rib: a half-ellipse of unit width and unit rise (scaled per rib), as a thin square beam
+  const ribGeo = (() => {
+    const pos: number[] = [], idx: number[] = [];
+    const n = 18, hw = 0.11, hd = 0.16;
+    for (let k = 0; k <= n; k++) {
+      const th = Math.PI * k / n, c = Math.cos(th), sn = Math.sin(th);
+      // a point on the arch and its inward normal (for an x/y-scaled ellipse this is
+      // only roughly right after scaling; fine for a beam this thin)
+      const nx = -c, ny = -sn;
+      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) pos.push(c + nx * hw * (a + 1), sn + ny * hw * (a + 1), b * hd);
+    }
+    for (let k = 0; k < n; k++) for (let f = 0; f < 4; f++) {
+      const a0 = k * 4 + f, a1 = k * 4 + ((f + 1) % 4), b0 = a0 + 4, b1 = a1 + 4;
+      idx.push(a0, b0, a1, a1, b0, b1);
+    }
+    const geo = new BufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    return geo;
+  })();
+  const lampGeo = new BoxGeometry(0.5, 0.25, 0.5);
+  const postGeo = new BoxGeometry(0.35, 1, 0.35);
+  let prevV = -1, prevR = -1, prevS = -1, k = 0;
   for (let i = 0; i < track.n; i += 2) {
-    if (!track.tunnel[i]) { prev = -1; prevU = -1; continue; }
+    if (!track.tunnel[i]) { prevV = prevR = prevS = -1; continue; }
     track.sample(i, P, T, U, R);
     const s = i * track.ds;
-    const base = dPos.length / 3;
-    for (const x of xs) {
-      dPos.push(P.x + R.x * x + U.x * top, P.y + R.y * x + U.y * top, P.z + R.z * x + U.z * top);
-      dUv.push((x + W) / TILE, s / TILE);
+    const p = track.profileAt(s);
+    const W = p.a + p.rc + p.th, H = p.H, rise = W * 0.55;
+    // the vault (inside)
+    const vb = vPos.length / 3;
+    let arc = 0, lx = W, ly = H;
+    for (let j = 0; j <= ARCH_SEG; j++) {
+      const th = Math.PI * j / ARCH_SEG, x = W * Math.cos(th), y = H + rise * Math.sin(th);
+      arc += Math.hypot(x - lx, y - ly); lx = x; ly = y;
+      vPos.push(P.x + R.x * x + U.x * y, P.y + R.y * x + U.y * y, P.z + R.z * x + U.z * y);
+      vUv.push(arc / TILE, s / TILE);
     }
-    if (prev >= 0) for (let k = 0; k < xs.length - 1; k++) { const a0 = prev + k, b0 = base + k; dIdx.push(a0, a0 + 1, b0, a0 + 1, b0 + 1, b0); }
-    prev = base;
-    const ub = uPos.length / 3;
-    for (const x of [-W, W]) uPos.push(P.x + R.x * x + U.x * prof.H, P.y + R.y * x + U.y * prof.H, P.z + R.z * x + U.z * prof.H);
-    if (prevU >= 0) uIdx.push(prevU, prevU + 1, ub, prevU + 1, ub + 1, ub);
-    prevU = ub;
+    if (prevV >= 0) for (let j = 0; j < ARCH_SEG; j++) { const a0 = prevV + j, b0 = vb + j; vIdx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1); }
+    prevV = vb;
+    // the strip of light along the crown
+    const sb = sPos.length / 3, cy = H + rise - 0.06;
+    for (const x of [-0.22, 0.22]) sPos.push(P.x + R.x * x + U.x * cy, P.y + R.y * x + U.y * cy, P.z + R.z * x + U.z * cy);
+    if (prevS >= 0) sIdx.push(prevS, sb, prevS + 1, prevS + 1, sb, sb + 1);
+    prevS = sb;
+    // the pitched roof (outside): eaves just outside the walls, ridge above the crown
+    const rb = rPos.length / 3, eave = W + 0.9, ridge = H + rise + 1.6;
+    for (const [x, y] of [[-eave, H - 0.4], [0, ridge], [eave, H - 0.4]]) {
+      rPos.push(P.x + R.x * x + U.x * y, P.y + R.y * x + U.y * y, P.z + R.z * x + U.z * y);
+      rUv.push((x + eave) / TILE, s / TILE);
+    }
+    if (prevR >= 0) for (let j = 0; j < 2; j++) { const a0 = prevR + j, b0 = rb + j; rIdx.push(a0, b0, a0 + 1, a0 + 1, b0, b0 + 1); }
+    prevR = rb;
     const basis = new Matrix4().makeBasis(R, U, T.clone().negate());
-    if ((i / 2) % 4 === 0) {
+    if (k % 6 === 0) {
+      // a rib (the arch shape scaled to this vault, just under it)
+      const m = basis.clone().scale(new Vector3(W - 0.05, rise - 0.05, 1));
+      m.setPosition(P.clone().addScaledVector(U, H));
+      ribs.push(m);
+      // a lantern hung under the crown, every other rib
+      if (k % 12 === 0) { const lm = basis.clone(); lm.setPosition(P.clone().addScaledVector(U, H + rise - 0.55)); lamps.push(lm); }
+      // posts outside the walls, up to the eaves
       for (const side of [-1, 1]) {
-        const m = basis.clone().scale(new Vector3(1, top - prof.H * 0.5, 1));
-        m.setPosition(P.clone().addScaledVector(R, side * (W + 0.1)).addScaledVector(U, (top + prof.H * 0.5) * 0.5));
-        posts.push(m);
+        const pm = basis.clone().scale(new Vector3(1, 2.2, 1));
+        pm.setPosition(P.clone().addScaledVector(R, side * (W + 0.5)).addScaledVector(U, H - 0.4 - 1.1));
+        posts.push(pm);
       }
     }
-    // low edge rails on the deck so it reads as a path
-    for (const side of [-1, 1]) {
-      const m = basis.clone().scale(new Vector3(1, 1, track.ds * 2.05));
-      m.setPosition(P.clone().addScaledVector(R, side * (W - 0.1)).addScaledVector(U, top + 0.25));
-      rails.push(m);
-    }
+    k++;
   }
-  if (dPos.length) {
+  if (!vPos.length) return g;
+  const mk = (pos: number[], idx: number[], uv?: number[]) => {
     const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(new Float32Array(dPos), 3));
-    geo.setAttribute('uv', new BufferAttribute(new Float32Array(dUv), 2));
-    geo.setIndex(dIdx);
-    geo.computeVertexNormals();
-    const deck = new Mesh(geo, deckMat);
-    deck.castShadow = true; deck.receiveShadow = true;
-    g.add(deck);
-    const ug = new BufferGeometry();
-    ug.setAttribute('position', new BufferAttribute(new Float32Array(uPos), 3));
-    ug.setIndex(uIdx);
-    ug.computeVertexNormals();
-    g.add(new Mesh(ug, underMat));
-    const im = new InstancedMesh(postGeo, postMat, posts.length);
-    posts.forEach((m, k) => im.setMatrixAt(k, m));
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+    if (uv) geo.setAttribute('uv', new BufferAttribute(new Float32Array(uv), 2));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    return geo;
+  };
+  const vault = new Mesh(mk(vPos, vIdx, vUv), vaultMat);
+  vault.receiveShadow = true;
+  g.add(vault);
+  const roof = new Mesh(mk(rPos, rIdx, rUv), roofMat);
+  roof.castShadow = true;
+  g.add(roof);
+  const strip = new Mesh(mk(sPos, sIdx), glowMat);
+  strip.renderOrder = 2;
+  g.add(strip);
+  const inst = (geo: BufferGeometry, m: Material, list: Matrix4[]) => {
+    if (!list.length) return;
+    const im = new InstancedMesh(geo, m, list.length);
+    list.forEach((mm, j) => im.setMatrixAt(j, mm));
     g.add(im);
-    const rm = new InstancedMesh(railGeo, postMat, rails.length);
-    rails.forEach((m, k) => rm.setMatrixAt(k, m));
-    g.add(rm);
-  }
+  };
+  inst(ribGeo, ribMat, ribs);
+  inst(lampGeo, lampMat, lamps);
+  inst(postGeo, postMat, posts);
   return g;
 }
 
@@ -908,7 +1027,7 @@ function buildArch(track: Track, s: number, text: string, mat: MaterialProfile) 
   const g = new Group();
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   track.frameAtS(s, P, T, U, R);
-  const W = halfWidth(track.profile) + 0.6;
+  const W = halfWidth(track.profileAt(s)) + 0.6;
   const postMat = new MeshStandardMaterial({ color: 0x4a3018, roughness: 0.8 });
   const H = track.profile.H + 3.2;
   for (const side of [-1, 1]) {
@@ -930,7 +1049,7 @@ function buildCheckpointPosts(track: Track, s: number) {
   const g = new Group();
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   track.frameAtS(s, P, T, U, R);
-  const W = halfWidth(track.profile) + 0.4;
+  const W = halfWidth(track.profileAt(s)) + 0.4;
   const m = new MeshStandardMaterial({ color: 0x35d0ff, emissive: 0x0a6a8a, roughness: 0.4 });
   for (const side of [-1, 1]) {
     const post = new Mesh(new CylinderGeometry(0.12, 0.12, 2.2, 8), m);

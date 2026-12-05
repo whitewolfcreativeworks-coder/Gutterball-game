@@ -649,6 +649,9 @@ export class Game {
       // (turbo lifts the fractals; FLOW sends them wild)
       this.fxFlow += ((b.flowTime > 0 ? 1 : 0) - this.fxFlow) * Math.min(1, dt * 3);
       fx.uFxIntensity.value = this.fractalLevel * (this.trackGroup!.userData.fxStrength ?? 0.6) * (b.turboTime > 0 ? 1.3 : 1) * (1 + 0.9 * this.fxFlow);
+      // (v21) the neon rim lines pulse along; FLOW turns them hot pink
+      for (const grp of [this.trackGroup!, ...this.branchGroups]) { const ru = grp.userData.rim; if (ru) { ru.uTime.value = this.time; ru.uFlow.value = this.fxFlow; } }
+      this.post.setGlow(this.fxFlow, dt);
       fx.uFxSpeed.value += (Math.min(1, b.v.length() / 30) - fx.uFxSpeed.value) * Math.min(1, dt * 3);
       for (const bg of this.branchGroups) {
         const f2 = bg.userData.fx;

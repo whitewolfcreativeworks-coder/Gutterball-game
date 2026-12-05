@@ -290,7 +290,7 @@ describe('quick reset', () => {
 });
 
 describe('the lid: the ball stays on the track', () => {
-  it('a huge launch never takes the ball more than a ball-height above the walls, nor out past them', async () => {
+  it('a huge launch never takes the top of the ball above the rim, nor out past the walls (v21)', async () => {
     const { BallPhysics: BP } = await import('../src/physics/ball');
     const course = new Course(CATALOG.find((c) => c.id === 'wood')!.layout());
     const run = new Run(course, MATERIALS.wood);
@@ -305,7 +305,7 @@ describe('the lid: the ball stays on the track', () => {
       const b = run.ball, pr = b.proj, tr = b.track;
       if (tr.tubeAt(pr.s) > 0.5) continue;
       const [wl, wr] = tr.wallsAt(pr.s);
-      worstOver = Math.max(worstOver, pr.y - Math.max(wl, wr, tr.profile.H));
+      worstOver = Math.max(worstOver, pr.y + b.tune.radius - Math.max(wl, wr, tr.profile.H));
       worstSide = Math.max(worstSide, Math.abs(pr.x) - tr.halfWidthAt(pr.s));
     }
     expect(worstOver).toBeLessThanOrEqual(BP.LID.over + 0.05);

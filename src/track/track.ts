@@ -11,7 +11,7 @@ import { recordedLine } from '../game/orbLines';
  * about obstacles switch them on for themselves. `orbs`: the strings of orbs
  * to catch along the racing line (game/orbs.ts).
  */
-export const GAME = { obstacles: false, openWiden: 4.4 / 2.8, orbs: true, recordedOrbLines: true };
+export const GAME = { obstacles: false, openWiden: 6.0 / 2.8, orbs: true, recordedOrbLines: true };
 
 /**
  * Track construction by "turtle" integration.
@@ -185,6 +185,10 @@ export class Track {
   private wallXL: Float32Array; private wallXR: Float32Array;
   /** Floor-width factor per sample (1 = the standard gutter). */
   readonly widen: Float32Array;
+  /** The widths the course was designed with (funnel bowls), before the game's wider open gutter. */
+  private baseWiden!: Float32Array;
+  /** 0 = the full wide open gutter .. 1 = back to the designed width (in and approaching pipes, splits and merges). */
+  private narrowK!: Float32Array;
   readonly wallR: Float32Array;
   /** Per-sample fractal motion [flow, pulse, twist], smoothed between sections. */
   readonly fxMode: Float32Array;
@@ -248,12 +252,8 @@ export class Track {
         this.widen[i] = a / c;
       }
     }
-    // (v20) THE WIDER GUTTER: the open gutter's floor is GAME.openWiden times the
-    // profile's (8.8 m across instead of 5.6: room to carve, and room for three
-    // balls). It narrows smoothly into every pipe as the walls curl closed, so the
-    // pipes and their solved junctions keep exactly the shape they had.
-    // (a funnel bowl that's already wider than that keeps its own designed width)
-    if (GAME.openWiden !== 1) for (let i = 0; i < this.n; i++) this.widen[i] = Math.max(this.widen[i], this.openWidenAt(i));
+    this.baseWiden = this.widen.slice();
+    this.applyGameWidth();
     this.raiseCornerWalls();
     // blend fractal motion across ~16 m so sections morph into each other
     {
@@ -497,9 +497,35 @@ export class Track {
     }
   }
 
+  /**
+   * THE WIDE GUTTER (v20, v21). The open gutter's floor is GAME.openWiden times
+   * the profile's: 12 m of floor, 19 m wall to wall (it was 5.6 and 12.8: room to
+   * carve, room to race side by side). Approaching a pipe, a split or a merge it
+   * narrows back to its designed width, gently, over about 60 m, so the pipes
+   * and their solved junctions keep exactly the shape they had and a ball near
+   * the wall is eased in, never knocked. A funnel bowl wider still keeps its own
+   * width. `narrow`: extra stretches to come back to the designed width (the
+   * Course passes the splits and merges once it knows them).
+   */
+  applyGameWidth(narrow: [number, number][] = []) {
+    const n = this.n, D = 60 / this.ds;
+    const hard = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (this.tubeK[i] > 0.98) hard[i] = 1;
+    for (const [a, b] of narrow) for (let i = Math.max(0, this.idx(a)); i <= Math.min(n - 1, this.idx(b)); i++) hard[i] = 1;
+    // distance (in samples) to the nearest closed pipe / split, both ways
+    const d = new Float32Array(n).fill(1e9);
+    for (let i = 0; i < n; i++) d[i] = hard[i] ? 0 : i > 0 ? d[i - 1] + 1 : 1e9;
+    for (let i = n - 2; i >= 0; i--) d[i] = Math.min(d[i], d[i + 1] + 1);
+    this.narrowK = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const u = Math.max(0, Math.min(1, 1 - d[i] / D));
+      this.narrowK[i] = Math.max(this.tubeK[i], u * u * (3 - 2 * u));
+      this.widen[i] = Math.max(this.baseWiden[i], this.openWidenAt(i));
+    }
+  }
+  /** The open gutter's standing width factor at sample i (1 inside pipes and splits). */
+  openWidenAt(i: number): number { return 1 + (GAME.openWiden - 1) * (1 - (this.narrowK ? this.narrowK[i] : this.tubeK[i])); }
   /** The cross-section at arc length s (wider in funnel bowls). */
-  /** (v20) The open gutter's standing width factor at sample i (1 inside pipes). */
-  openWidenAt(i: number): number { return 1 + (GAME.openWiden - 1) * (1 - this.tubeK[i]); }
   profileAt(s: number): GutterProfile {
     const w = this.widenAt(s);
     if (w < 1.0005) return this.profile;
@@ -711,11 +737,11 @@ export class Track {
     else if (!visibleOnly && s >= s0 && s <= s1 && this.isGap(s)) {
       // Over a gap there is no floor, but the invisible side walls continue:
       // you can fall into a gap, never escape sideways out of the course.
-      const W = this.profile.a + this.profile.rc;
+      const pw = this.profileAtFast(s), W = pw.a + pw.rc;
       d = Math.max(Math.abs(x) - (W + this.profile.th), W - Math.abs(x));
     }
     // End caps: a wall at the very start so the ball cannot roll backwards off
-    const W0 = this.profile.a + this.profile.rc + 0.8;
+    const pw0 = this.profileAtFast(Math.max(0, Math.min(this.length, s))), W0 = pw0.a + pw0.rc + 0.8;
     if (!this.layout.openStart && s < 0.5) d = Math.min(d, Math.max(s - 0.5, -s - 2, Math.abs(x) - W0, y - 4));
     // ...and a soft end wall after the run-out
     if (!this.layout.openEnd && s > this.length - 0.5) d = Math.min(d, Math.max(this.length - 0.5 - s, s - this.length - 2, Math.abs(x) - W0, y - 4));
@@ -979,6 +1005,12 @@ export class Course {
     }
     this.all = [this.main, ...this.branches];
     this.fitNets();
+    // (v21) back to the designed width through every split and merge
+    this.all.forEach((t, k) => {
+      const ex: [number, number][] = [];
+      for (const j of this.junctions) { if (j.a === k) ex.push(j.aS); if (j.b === k) ex.push(j.bS); }
+      if (ex.length) t.applyGameWidth(ex);
+    });
     // (v20) the orbs, clear of every split and merge
     if (GAME.orbs) this.all.forEach((t, k) => {
       const ex: [number, number][] = [];

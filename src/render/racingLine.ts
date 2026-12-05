@@ -45,7 +45,7 @@ export class Ribbon {
       fragmentShader: `varying vec4 vColor; varying float vSide;
         void main(){
           float e = 1.0 - abs(vSide);
-          gl_FragColor = vec4(vColor.rgb * (0.55 + 0.9 * e * e), vColor.a * smoothstep(0.0, 0.7, e));
+          gl_FragColor = vec4(vColor.rgb * (0.55 + 0.6 * e * e), vColor.a * smoothstep(0.0, 0.7, e));
         }`,
       transparent: true, blending: AdditiveBlending, depthWrite: false,
     });
