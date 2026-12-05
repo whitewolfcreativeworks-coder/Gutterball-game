@@ -109,33 +109,32 @@ describe.skip('tractor beam picks the track beneath you (used the parked High Ro
   });
 });
 
-describe('The Burrow: full tube with a split (Timberline Run)', () => {
+describe('The Burrow: a full tube with a PITFALL (Timberline Run, v21)', () => {
   const lay = CATALOG.find((c) => c.id === 'wood')!.layout();
   const course = new Course(lay);
   const at = (label: string) => course.main.segmentStarts.find((g) => g.label === label)!.s;
-  const SKY = course.all.findIndex((t) => t.layout.id === 'skylight');
-  const ride = (from: number, v0: number, ctl: (b: BallPhysics, t: number) => { steer: number; magnet?: boolean }, until: (b: BallPhysics) => boolean, secs = 40) => {
-    const b = new BallPhysics(course, MATERIALS.wood);
-    b.placeAt(from, v0);
-    let minDepth = 1e9, maxY = -1e9, skyMax = -1, t = 0;
-    for (let i = 0; i < 240 * secs; i++) {
-      t = i / 240;
-      const c = ctl(b, t);
-      b.step(1 / 240, { steer: c.steer, magnet: !!c.magnet, jump: false, driveLevel: 1 }); b.events.length = 0;
-      // deepest inside any hollow (at a junction the two pipes' hollows are one)
-      let dep = -1e9;
-      for (let k = 0; k < b.tracks.length; k++) { const p = b.projs[k]; p.project(b.p.x, b.p.y, b.p.z); if (Math.abs(p.along) < 3) dep = Math.max(dep, b.tracks[k].channelDepthLocal(p.s, p.x, p.y)); }
-      // (and at a split, the shared hollow above the rising divider)
-      { const p0 = b.projs[0], pk = b.projs[SKY]; if (Math.abs(p0.along) < 3 && Math.abs(pk.along) < 3) { const f = splitFill(course.main, p0.s, course.all[SKY], pk.s, p0.x, p0.y); if (f) dep = Math.max(dep, f.d); } }
-      minDepth = Math.min(minDepth, dep);
-      maxY = Math.max(maxY, b.proj.y);
-      // (the two pipes share a hollow for 50 m at each end; count only the separate middle)
-      if (b.activeIndex === SKY && b.proj.s < course.all[SKY].length - 55) skyMax = Math.max(skyMax, b.proj.s);
-      if (until(b)) return { done: true, minDepth, maxY, skyMax, b, t };
+  const UNDER = course.all.findIndex((t) => t.layout.id === 'underburrow');
+  /** Ride from 160 m before the pit at v0, hands off, jumping `jumpBefore` metres before it (or not). */
+  const ride = (v0: number, jumpBefore: number | null, untilS: number) => {
+    const run = new Run(new Course(lay), MATERIALS.wood);
+    run.launch();
+    const b = run.ball, pit = at('pit');
+    b.placeAt(pit - 160, v0);
+    let jumped = false, underMax = -1, t = 0;
+    for (let f = 0; f < 240 * 30; f++) {
+      const s = b.activeIndex === 0 ? b.proj.s : -1;
+      // (a player jumps once, with the ball on the pipe floor, somewhere in the window)
+      const jump = jumpBefore !== null && !jumped && b.contact && s > pit - jumpBefore && s < pit;
+      if (jump) jumped = true;
+      run.update(1 / 240, { steer: 0, magnet: false, jump, driveLevel: 1 });
+      run.pendingEvents.length = 0;
+      t += 1 / 240;
+      // (the separate middle of the lower route, not its mouth under the pit nor the merge)
+      if (b.activeIndex === UNDER && b.proj.s > 60 && b.proj.s < course.all[UNDER].length - 80) underMax = Math.max(underMax, b.proj.s);
+      if (b.activeIndex === 0 && b.proj.s > untilS) return { done: true, t, underMax, falls: run.falls };
     }
-    return { done: false, minDepth, maxY, skyMax, b, t };
+    return { done: false, t, underMax, falls: run.falls };
   };
-  const follow = (target: number) => (b: BallPhysics) => ({ steer: Math.max(-1, Math.min(1, (target - b.proj.x) * 0.5 - b.v.dot(b.proj.R) * 0.3)) });
 
   it('the gutter curls into a closed pipe and opens again', () => {
     expect(course.main.tubeAt(at('burrowIn'))).toBe(0);
@@ -143,57 +142,39 @@ describe('The Burrow: full tube with a split (Timberline Run)', () => {
     expect(course.main.tubeAt(at('burrowOut') + 30)).toBe(0);
   });
 
-  it('rolls straight through the dark pipe and comes out the far end', () => {
-    const r = ride(at('burrowIn') - 20, 24, follow(-2.5), (b) => b.activeIndex === 0 && b.mainProj.s > at('burrowOut') + 30);
-    expect(r.done).toBe(true);
-    expect(r.minDepth).toBeGreaterThan(0.5);   // never left the hollow
-    expect(r.skyMax).toBeLessThan(60);         // stayed on the dark line
+  it('the pit: a break in the pipe, with the Underburrow waiting below it', () => {
+    expect(course.main.isGap(at('pit') + 20)).toBe(true);
+    expect(UNDER).toBeGreaterThan(0);
+    // the lower route merges back onto the main pipe (designed to close within a couple of metres)
+    const k = (lay.branches ?? []).filter((b) => b.rejoin && !b.toFinish).findIndex((b) => b.id === 'underburrow');
+    expect(course.rejoinError[k]).toBeLessThan(3);
+  });
+
+  it('JUMP before the pit and you stay on the fast main line, at any speed', () => {
+    for (const v of [40, 60, 85]) {
+      const r = ride(v, 12, at('burrowOut') + 30);
+      expect(r.done, `v=${v}`).toBe(true);
+      expect(r.underMax, `v=${v}`).toBeLessThan(0);   // never down in the Underburrow
+      expect(r.falls).toBe(0);
+    }
+  });
+
+  it('no jump and you drop into the Underburrow, which carries you round and back in, slower', () => {
+    for (const v of [40, 60, 85]) {
+      const fast = ride(v, 12, at('burrowOut') + 30), slow = ride(v, null, at('burrowOut') + 30);
+      expect(slow.done, `v=${v}`).toBe(true);
+      expect(slow.underMax, `v=${v}`).toBeGreaterThan(100);
+      expect(slow.falls).toBe(0);                     // a pitfall is a route, never a lost ball
+      expect(slow.t, `v=${v}`).toBeGreaterThan(fast.t + 0.5);
+    }
   });
 
   it('steering hard rolls you up the wall and over the roof of the pipe', () => {
-    const r = ride(at('burrow') + 5, 24, () => ({ steer: 1, magnet: true }), () => false, 3);
-    expect(r.maxY).toBeGreaterThan(9);         // the roof is ~13 m up
-    expect(r.minDepth).toBeGreaterThan(0.5);
-  });
-
-  it('breaking right at the split takes the Skylight, which merges back into the pipe', () => {
-    // a player breaking right: hold full right through the split (you ride up
-    // the right wall and over the divider), then steer for the middle of the Skylight
-    const toSky = (b: BallPhysics) => {
-      const p = b.projs[SKY];
-      if (p.s > -25 && p.s < 75 && Math.abs(p.along) < 3) return { steer: 1 };
-      if (p.s >= 75 && p.s < 140 && Math.abs(p.along) < 3) return { steer: Math.max(-1, Math.min(1, -p.x * 0.6 - b.v.dot(p.R) * 0.35)) };
-      return follow(0)(b);
-    };
-    const r = ride(at('burrowSplit') - 25, 24, toSky,
-      (b) => b.activeIndex === 0 && b.mainProj.s > at('burrowOut') + 30);
-    expect(r.skyMax).toBeGreaterThan(200);     // rode the Skylight's separate middle section
-    expect(r.done).toBe(true);
-    expect(r.minDepth).toBeGreaterThan(0.5);
-  });
-});
-
-describe('runs through The Burrow never respawn by mistake', () => {
-  it('Run rules accept both routes through the split', () => {
-    const lay = CATALOG.find((c) => c.id === 'wood')!.layout();
-    for (const route of ['dark', 'sky']) {
-      const course = new Course(lay);
-      const run = new Run(course, MATERIALS.wood);
-      const SKY = course.all.findIndex((t) => t.layout.id === 'skylight');
-      const at = (l: string) => course.main.segmentStarts.find((g) => g.label === l)!.s;
-      run.launch();
-      run.ball.placeAt(at('burrowSplit') - 25, 24);
-      for (let f = 0; f < 60 * 25 && run.ball.mainProj.s < at('burrowOut') + 30; f++) {
-        const b = run.ball, p = b.projs[SKY];
-        let steer = Math.max(-1, Math.min(1, (route === 'dark' ? -2.5 - b.proj.x : -b.proj.x) * 0.5 - b.v.dot(b.proj.R) * 0.3));
-        if (route === 'sky' && p.s > -25 && p.s < 75 && Math.abs(p.along) < 3) steer = 1;
-        else if (route === 'sky' && p.s >= 75 && p.s < 140 && Math.abs(p.along) < 3) steer = Math.max(-1, Math.min(1, -p.x * 0.6 - b.v.dot(p.R) * 0.35));
-        run.update(1 / 60, { steer, magnet: false, jump: false, driveLevel: 1 });
-        run.pendingEvents.length = 0;
-      }
-      expect(run.falls).toBe(0);
-      expect(run.ball.mainProj.s).toBeGreaterThan(at('burrowOut') + 30);
-    }
+    const b = new BallPhysics(course, MATERIALS.wood);
+    b.placeAt(at('burrow') + 5, 24);
+    let maxY = -1e9;
+    for (let i = 0; i < 240 * 3; i++) { b.step(1 / 240, { steer: 1, magnet: true, jump: false, driveLevel: 1 }); b.events.length = 0; maxY = Math.max(maxY, b.proj.y); }
+    expect(maxY).toBeGreaterThan(9);         // the roof is ~13 m up
   });
 });
 

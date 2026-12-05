@@ -1388,8 +1388,10 @@ export class BallPhysics {
       this.contained = 'lid';
     }
     const hard = cap;
-    if (pr.y > hard) {
-      this.p.addScaledVector(pr.U, hard - pr.y);
+    // (v21) above the lid and coming DOWN, it's dropping into this gutter from above
+    // (a pitfall into a lower route): leave it be. Only a rising ball is stopped.
+    if (pr.y > hard && this.v.dot(pr.U) > -0.5) {
+      if (pr.y < hard + 1.5) this.p.addScaledVector(pr.U, hard - pr.y);
       const vu2 = this.v.dot(pr.U);
       if (vu2 > 0) this.v.addScaledVector(pr.U, -vu2);
       moved = true; this.contained = 'lid';

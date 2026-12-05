@@ -178,6 +178,15 @@ export class Run {
         if (p.y < Math.max(wl, wr, tk.profile.H) + 5 || tk.tubeAt(p.s) > 0.5) inChannel = true;
       }
     }
+    // (v21) PITFALLS: dropping out of one gutter into another below it (a lower route)
+    // is part of the course, not lost: while there's a gutter under you, carry on
+    let aboveAnother = false;
+    for (let k = 0; k < b.tracks.length && !aboveAnother && !inChannel; k++) {
+      if (k === b.activeIndex) continue;
+      const p = b.projs[k], tk = b.tracks[k];
+      if (Math.abs(p.along) < 3 && Math.abs(p.x) < tk.halfWidthAt(p.s) + 1 && p.y > -0.5 && p.y < 30) aboveAnother = true;
+    }
+    if (aboveAnother) { this.underTimer = 0; this.offTimer = 0; this.outsideTimer = 0; return; }
     // a safety net below (or its beam carrying you): let it catch you, that's not a fall
     const netted = b.netLift || (b.track.netAt(pr.s) && Math.abs(pr.x) < NET.half + 3 && pr.y > b.track.netYAt(pr.s) - 3 && Math.abs(pr.along) < 3);
     if (netted) { this.underTimer = 0; this.outsideTimer = 0; this.stuckTimer = 0; this.offTimer = 0; return; }

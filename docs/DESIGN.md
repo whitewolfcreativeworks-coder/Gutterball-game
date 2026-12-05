@@ -31,6 +31,26 @@ The two harder stars pull against each other: speed makes the orbs harder to hol
 - **Covered tunnels are vaulted:** a planked arch with timber ribs, lanterns and a warm strip of light along the crown, under a pitched roof. They used to be a flat ceiling the sun never reached, which read as a black slab.
 - **The ribs over the open gutter are back.** v20's widening had switched them off by mistake.
 
+## Pitfalls (v21 prototype, Wood)
+
+> "Instead of the left right thing ... having the new tube drop out from underneath you, like in a pit type thing, like a roller coaster you go down, and to avoid that you've got to jump up over it. Otherwise you fall, you go down in the down tunnel ... the pitfalls are literally that you fall down, you go down into other tubes that give you a slower time ... the main tube's hard, and then you kind of fall down to a lower tube level, and then you could even fall down to an even lower tube level, which is super easy ... that way you could race people." (founder, 2026-12-04)
+
+Left/right tube splits never felt good: at speed in a pipe it's hard to tell what's happening when you have to choose. A **pitfall** replaces the choice with a skill. The pipe breaks off ahead of you, and the jump is how you stay on the fast line.
+
+**The prototype is in the Burrow on Wood, where the Skylight split used to be.**
+- **The pit.** The main pipe breaks off for 45 m (a `gap` inside a tube) and carries on beyond it, about 2.5 m higher. A hot orange ring glows round the broken edge and a cyan ring round the far mouth. The hint says *PITFALL AHEAD — JUMP to stay on the fast line!*
+- **Jump** anywhere in the last 80 m before the break (about the last second) and you sail into the far pipe and stay on the main line. This works at every speed from 40 to 90 m/s.
+- **No jump** and the ball passes under the far mouth and drops into **the Underburrow**, an open catch gutter 11 m below. It dives, swings out to the left, climbs back up beside the main pipe and merges in from the side the way the pipe splits do.
+- **Never lost.** A ball falling between two gutters is going somewhere, so the recall beam leaves it alone. Coming down into a gutter from above, the rim lid lets it in.
+- **The price is about a second** (0.9-1.2 s measured from 40 to 90 m/s, `tools/pit-lab.test.ts`), plus whatever orbs you'd have caught up top. AUTO jumps it at every pace.
+- **The lower route's shape is fitted** by `tools/pit-solve.test.ts` so it lands on the main pipe within a couple of metres, heading the same way, and never comes near it before the merge.
+
+**Next, if it feels right:**
+1. **Every world gets pitfalls.** Replace each left/right split with a pit, and add pits on open stretches too (an open-gutter pit drops you into a trough below).
+2. **Three tiers.** The main line is hard (more pits, the orbs, the fastest line). The lower route has pits of its own down to a third, easiest level. Each lower level offers a way back up: a kicker or a lift into the level above.
+3. **Racing.** With the gutter now 19 m wide, several balls fit side by side. Falling a level is how you lose a race and jumping clean is how you win it, with orbs contested.
+4. **The penalty can grow.** Smoothness limits on how tight a turn can be (one minute's riding or more for a full spiral) cap how much longer a lower route can be between the pit and its merge. A route that merges further down, or a slow medium in the lower level (sand, mud, water), will make the cost bigger where we want it.
+
 ## The orbs (`src/game/orbs.ts`)
 
 **Strings, not a carpet.** Orbs come in strings of 5-9, 10 m apart, with 40-90 m of clear gutter between strings. The ball runs 50-120 m/s, so that's 5-12 orbs a second: a rapid run of rising plings, then a breath to line up the next string. There are roughly 150-200 orbs on each main course, plus more on the alternate routes.

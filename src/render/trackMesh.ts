@@ -1,5 +1,5 @@
 import {
-  BoxGeometry, BackSide, Object3D, ShaderMaterial, UniformsLib, MeshBasicMaterial, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4,
+  BoxGeometry, BackSide, Object3D, CatmullRomCurve3, TubeGeometry, ShaderMaterial, UniformsLib, MeshBasicMaterial, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4,
   Mesh, MeshStandardMaterial, MeshPhysicalMaterial, Quaternion, Vector3, Color, CanvasTexture, SRGBColorSpace, PlaneGeometry, TorusGeometry, AdditiveBlending, EdgesGeometry, LineSegments, LineBasicMaterial, RepeatWrapping, type Material,
 } from 'three';
 import { TrackProjector, NET, splitFill, type Track } from '../track/track';
@@ -222,6 +222,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
 
   // ---- Ribs arching over the gutter: they stream past and sell the speed ----
   g.add(buildRibs(track, mat, theme));
+
+  // ---- (v21) Pitfalls: a glowing ring round each break in a pipe ----
+  { const pr = buildPitRings(track); if (pr) g.add(pr); }
 
   // ---- (v21) Neon rim lines along the wall tops: the edge the ball can't rise past ----
   { const rim = buildRimLights(track, theme); if (rim) { g.add(rim); g.userData.rim = (rim.material as ShaderMaterial).uniforms; } }
@@ -563,6 +566,39 @@ function buildRimLights(track: Track, theme: { a: number }): Mesh | null {
   mesh.frustumCulled = false;
   mesh.renderOrder = 2;
   return mesh;
+}
+
+/**
+ * PITFALL RINGS (v21). Where a pipe breaks off (a gap inside a closed tube: a
+ * pit you jump, or drop through to the route below), a hot orange ring glows
+ * round the broken edge you jump from, and a cyan ring round the mouth you're
+ * aiming for. Bright enough to read at 250 km/h down a dark pipe.
+ */
+function buildPitRings(track: Track): Group | null {
+  const g = new Group();
+  const hazard = new MeshBasicMaterial({ color: new Color(0xff6a1a).multiplyScalar(2.4), toneMapped: false });
+  const target = new MeshBasicMaterial({ color: new Color(0x3ff0ff).multiplyScalar(2.2), toneMapped: false });
+  const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
+  const ring = (s: number, m: MeshBasicMaterial, inset: number) => {
+    track.frameAtS(s, P, T, U, R);
+    const prof = track.profileAt(s);
+    const { pts, nrm } = profileRing(prof, 1, 10, 12);
+    const pts3 = pts.map(([x, y], i) => new Vector3().copy(P).addScaledVector(R, x + nrm[i][0] * inset).addScaledVector(U, y + nrm[i][1] * inset));
+    const curve = new CatmullRomCurve3(pts3, true);
+    g.add(new Mesh(new TubeGeometry(curve, 96, 0.16, 6, true), m));
+  };
+  let st = -1;
+  for (let i = 0; i <= track.n; i++) {
+    const gap = i < track.n && track.gap[i] === 1;
+    if (gap && st < 0) st = i;
+    if (!gap && st >= 0) {
+      const s0 = st * track.ds, s1 = i * track.ds;
+      if (track.tubeAt(s0 - 2) > 0.5) { ring(s0 - 0.3, hazard, 0.2); ring(s0 - 6, hazard, 0.25); }
+      if (track.tubeAt(s1 + 2) > 0.5) ring(s1 + 0.3, target, 0.2);
+      st = -1;
+    }
+  }
+  return g.children.length ? g : null;
 }
 
 const ARCH_SEG = 14;
