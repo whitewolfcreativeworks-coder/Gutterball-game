@@ -2,7 +2,7 @@ import {
   BoxGeometry, BackSide, Object3D, CatmullRomCurve3, TubeGeometry, ShaderMaterial, UniformsLib, MeshBasicMaterial, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4,
   Mesh, MeshStandardMaterial, MeshPhysicalMaterial, Quaternion, Vector3, Color, CanvasTexture, SRGBColorSpace, PlaneGeometry, TorusGeometry, AdditiveBlending, EdgesGeometry, LineSegments, LineBasicMaterial, RepeatWrapping, type Material,
 } from 'three';
-import { TrackProjector, NET, splitFill, type Track } from '../track/track';
+import { TrackProjector, NET, PIT, splitFill, type Track } from '../track/track';
 import { profileRing, halfWidth } from '../track/profile';
 import type { MaterialProfile } from '../physics/materials';
 import { SKY_THEMES } from './sky';
@@ -188,8 +188,12 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   surf.receiveShadow = true;
   surf.name = 'gutterSurface';
   g.add(surf);
-  // Animated fractal glow layer (see fractal.ts)
-  const theme = FRACTAL_THEMES[mat.id] ?? FRACTAL_THEMES.wood;
+  // Animated fractal glow layer (see fractal.ts). (v21) A pitfall's lower route is a
+  // "black hole" tube: the world's pattern in deep violet and electric cyan (a level
+  // further down, hot magenta), streaming fast
+  const worldTheme = FRACTAL_THEMES[mat.id] ?? FRACTAL_THEMES.wood;
+  const depth = lowerLevel(track);
+  const theme = depth ? { ...worldTheme, a: depth > 1 ? 0xff2f7a : 0x9a5cff, b: depth > 1 ? 0x8a2cff : 0x18e0ff, strength: worldTheme.strength * 1.5 + 0.35, flow: 1.7, psy: 0.06, edge: 0.5 } : worldTheme;
   const centerU = 0;
   const fx: FractalUniforms = { uFxTime: { value: 0 }, uFxIntensity: { value: 0.5 }, uFxSpeed: { value: 0 }, uFxTravel: { value: 0 }, uFxBallDark: { value: 0 }, uFxPhase: { value: 0 }, uFxTwistPh: { value: 0 }, uFxNow: { value: [0, 0] } };
   const closed = ringFor(1).filter((r) => r.part === 0);
@@ -223,8 +227,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   // ---- Ribs arching over the gutter: they stream past and sell the speed ----
   g.add(buildRibs(track, mat, theme));
 
-  // ---- (v21) Pitfalls: a glowing ring round each break in a pipe ----
-  { const pr = buildPitRings(track); if (pr) g.add(pr); }
+  // ---- (v21) Pitfalls: a glowing rim round each sinkhole, and rings down the plunge ----
+  { const pr = buildSinkholes(track); if (pr) g.add(pr); }
+  if (depth) { const dr = buildDiveRings(track, depth); if (dr) g.add(dr); }
 
   // ---- (v21) Neon rim lines along the wall tops: the edge the ball can't rise past ----
   { const rim = buildRimLights(track, theme); if (rim) { g.add(rim); g.userData.rim = (rim.material as ShaderMaterial).uniforms; } }
@@ -576,27 +581,110 @@ function buildRimLights(track: Track, theme: { a: number }): Mesh | null {
  * round the broken edge you jump from, and a cyan ring round the mouth you're
  * aiming for. Bright enough to read at 250 km/h down a dark pipe.
  */
-function buildPitRings(track: Track): Group | null {
-  // (v21) every pitfall: a hot orange edge where the gutter breaks off, and a cyan one
-  // round the far side you're jumping for (round the whole pipe, or wall top to wall top)
+/** How many levels down a gutter is (0 for the main course and its branches). */
+function lowerLevel(track: Track) {
+  let n = 0;
+  for (let t: Track | undefined = track; t?.layout.follow; t = t.layout.follow.parent) n++;
+  return n;
+}
+
+/**
+ * (v21) A SINKHOLE, seen from above: a thick glowing violet rim along both edges of the
+ * hole (it's as wide as the lower tube, so the floor beyond it and the walls are still
+ * there to ride round it), closing in an arc at the far end where the tube's roof drops
+ * below the floor, with a hot orange line inside it and a soft glow round it on the
+ * floor. Violet chevrons on the floor point into it, and down inside it glowing arcs
+ * follow the floor of the tube as it sags away (see buildDiveRings): you see the
+ * indentation coming.
+ */
+function buildSinkholes(track: Track): Group | null {
   if (!track.pitsAt.length) return null;
   const g = new Group();
-  const hazard = new MeshBasicMaterial({ color: new Color(0xff6a1a).multiplyScalar(2.4), toneMapped: false });
-  const target = new MeshBasicMaterial({ color: new Color(0x3ff0ff).multiplyScalar(2.2), toneMapped: false });
+  const rimM = new MeshBasicMaterial({ color: new Color(0xa64cff).multiplyScalar(3), toneMapped: false });
+  const hotM = new MeshBasicMaterial({ color: new Color(0xff7a1a).multiplyScalar(2.4), toneMapped: false });
+  const glowM = new MeshBasicMaterial({ color: new Color(0x8a3cff).multiplyScalar(1.4), toneMapped: false, transparent: true, opacity: 0.55, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
-  const ring = (s: number, m: MeshBasicMaterial, inset: number) => {
-    track.frameAtS(s, P, T, U, R);
-    const prof = track.profileAt(s), curl = track.tubeAt(s) > 0.5 ? 1 : 0;
-    const [hL, hR] = track.wallsAt(s);
-    const { pts, nrm } = profileRing(prof, curl, 10, 12, hL, hR);
-    const pts3 = pts.map(([x, y], i) => new Vector3().copy(P).addScaledVector(R, x + nrm[i][0] * inset).addScaledVector(U, y + nrm[i][1] * inset));
-    const curve = new CatmullRomCurve3(pts3, curl === 1);
-    g.add(new Mesh(new TubeGeometry(curve, 96, 0.16, 6, curl === 1), m));
+  const hw = PIT.profile.a + PIT.profile.rc;
+  const floorY = (s: number, x: number) => {
+    const pf = track.profileAt(s), ax = Math.abs(x);
+    if (ax <= pf.a) return 0;
+    const d = Math.min(pf.rc, ax - pf.a);
+    return pf.rc - Math.sqrt(pf.rc * pf.rc - d * d);
   };
+  const at = (s: number, x: number, lift: number) => { track.frameAtS(s, P, T, U, R); return new Vector3().copy(P).addScaledVector(R, x).addScaledVector(U, floorY(s, x) + lift); };
   for (const p of track.pitsAt) {
-    const s0 = p.s0, s1 = p.s0 + p.len;
-    ring(s0 - 0.3, hazard, 0.2); ring(s0 - 6, hazard, 0.25);
-    ring(s1 + 0.3, target, 0.2);
+    const s1 = p.s0 + p.len;
+    // the outline: up the left edge, round the far end, back down the right edge
+    const outline = (w: number, lift: number) => {
+      const pts: Vector3[] = [];
+      for (let s = p.s0 + 3; s < s1 - 6; s += 2) pts.push(at(s, -w, lift));
+      for (let k = 0; k <= 16; k++) { const a = Math.PI * (k / 16); pts.push(at(s1 - 6 + Math.sin(a) * 6, -w * Math.cos(a), lift)); }
+      for (let s = s1 - 6; s > p.s0 + 3; s -= 2) pts.push(at(s, w, lift));
+      return new CatmullRomCurve3(pts, false);
+    };
+    g.add(new Mesh(new TubeGeometry(outline(hw + 0.45, 0.16), 240, 0.4, 8, false), rimM));
+    g.add(new Mesh(new TubeGeometry(outline(hw - 0.2, 0.12), 240, 0.13, 6, false), hotM));
+    // the glow on the floor round it: a ribbon either side, 2.2 m wide
+    for (const side of [-1, 1]) {
+      const pos: number[] = [], idx: number[] = [];
+      let n = 0;
+      for (let s = p.s0 - 6; s <= s1; s += 2) {
+        const fade = Math.min(1, (s - (p.s0 - 6)) / 10);
+        const a = at(s, side * (hw + 0.7), 0.06), b = at(s, side * (hw + 0.7 + 2.2 * fade), 0.06);
+        pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+        if (n) idx.push(2 * n - 2, 2 * n - 1, 2 * n, 2 * n - 1, 2 * n + 1, 2 * n);
+        n++;
+      }
+      const geo = new BufferGeometry();
+      geo.setAttribute('position', new BufferAttribute(new Float32Array(pos), 3));
+      geo.setIndex(idx);
+      g.add(new Mesh(geo, glowM));
+    }
+    // chevrons on the floor pointing into it
+    for (const d of [42, 30, 18]) {
+      const pts = [at(p.s0 - d - 6, -hw * 0.8, 0.08), at(p.s0 - d, 0, 0.08), at(p.s0 - d - 6, hw * 0.8, 0.08)];
+      g.add(new Mesh(new TubeGeometry(new CatmullRomCurve3(pts, false, 'catmullrom', 0.05), 24, 0.28, 6, false), rimM));
+    }
+  }
+  return g;
+}
+
+/**
+ * (v21) Down the plunge into a lower route: glowing rings streaming past as you fall,
+ * and in the sinkhole itself, glowing arcs across the floor of the tube as it sags away
+ * under the gutter above (only the part below that gutter's floor: what you see through
+ * the hole).
+ */
+function buildDiveRings(track: Track, depth: number): Group | null {
+  const g = new Group();
+  const m = new MeshBasicMaterial({ color: new Color(depth > 1 ? 0xff3a8a : 0x30e8ff).multiplyScalar(2.1), toneMapped: false });
+  const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
+  const Q = new Vector3(), QT = new Vector3(), QU = new Vector3(), QR = new Vector3();
+  const par = track.layout.follow!.parent, s0 = track.layout.follow!.s0;
+  const end = Math.min(track.length - 120, PIT.dive + 30);
+  for (let s = 6; s < end; s += s < track.holeLen ? 6 : 9) {
+    track.frameAtS(s, P, T, U, R);
+    const prof = track.profileAt(s);
+    const { pts, nrm } = profileRing(prof, 1, 10, 12);
+    let pts3 = pts.map(([x, y], i) => new Vector3().copy(P).addScaledVector(R, x + nrm[i][0] * 0.15).addScaledVector(U, y + nrm[i][1] * 0.15));
+    let closed = true;
+    if (s < track.holeLen + 4) {
+      // in the hole: keep the arc below the gutter's floor (its floor curve, not just its centreline)
+      par.frameAtS(s0 + s, Q, QT, QU, QR);
+      const pf = par.profileAt(s0 + s);
+      const below = (v: Vector3) => {
+        const lx = (v.x - Q.x) * QR.x + (v.y - Q.y) * QR.y + (v.z - Q.z) * QR.z, ly = (v.x - Q.x) * QU.x + (v.y - Q.y) * QU.y + (v.z - Q.z) * QU.z;
+        const ax = Math.abs(lx), fy = ax <= pf.a ? 0 : pf.rc - Math.sqrt(Math.max(0, pf.rc * pf.rc - Math.min(pf.rc, ax - pf.a) ** 2));
+        return ly < fy - 0.4;
+      };
+      // the ring runs left lip -> over the top -> right lip; take the longest run below the floor
+      let best: Vector3[] = [], cur: Vector3[] = [];
+      for (const v of pts3) { if (below(v)) cur.push(v); else { if (cur.length > best.length) best = cur; cur = []; } }
+      if (cur.length > best.length) best = cur;
+      if (best.length < 4) continue;
+      pts3 = best; closed = false;
+    }
+    g.add(new Mesh(new TubeGeometry(new CatmullRomCurve3(pts3, closed), 80, 0.13, 5, closed), m));
   }
   return g;
 }

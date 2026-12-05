@@ -180,20 +180,21 @@ export const WOOD_COURSE: CourseLayout = {
     { at: 'finale', s: 0, text: 'Final run' },
     { at: 'finish', s: 15, text: 'Finish!' },
   ],
-  // (v21) PITFALLS: jump the break or drop a level (see PitSpec in src/track/track.ts)
-  // Five on the main line, and the Foxhole has one of its own, down to a third level.
-  // (Each lower route swings out and climbs back in on a straight, level stretch: see PIT.)
+  // (v21) PITFALLS: sinkholes in the floor. Ride the walls round one or jump it; roll in
+  // and you plunge ~45 m into a dark tube that weaves its own line deep under the course
+  // and climbs back to merge in from the side (see PitSpec in src/track/track.ts). Each
+  // lower route swings out and comes back in where the course above is steady (no loop,
+  // no lift hill, no big change of bank), which is what decides where they can go.
   pits: [
-    { id: 'rootCellar', name: 'The Root Cellar', at: 'plunge', s: 60, span: 345, side: -1 },
-    { id: 'hollowLog', name: 'The Hollow Log', at: 'forkRun', s: 0, span: 350, side: 1 },
-    // the long one: the Foxhole runs under the fork straight and the Burrow, and it has a
-    // pit of its own, down to the third level
+    { id: 'rootCellar', name: 'The Root Cellar', at: 'plunge', s: 100, span: 570, side: -1 },
+    { id: 'mineshaft', name: 'The Mineshaft', at: 'spiral', s: 80, span: 573, side: -1, weave: 16 },
+    // the long one: the Foxhole runs deep under the fork straight, the Burrow and the
+    // sawmill, and it has a sinkhole of its own, down to a third level
     {
-      id: 'foxhole', name: 'The Foxhole', at: 'woodFork', s: 110, span: 760, side: 1,
-      pits: [{ id: 'underburrow', name: 'The Underburrow', at: 'catch', s: 160, span: 330, side: 1 }],
+      id: 'foxhole', name: 'The Foxhole', at: 'woodFork', s: 228, span: 1055, side: 1,
+      pits: [{ id: 'underburrow', name: 'The Underburrow', at: 'catch', s: 300, span: 450, side: 1, drop: 28 }],
     },
-    { id: 'millrace', name: 'The Millrace', at: 'millSweep', s: 10, span: 345, side: 1 },
-    { id: 'sawpit', name: 'The Sawpit', at: 'logs', s: 35, span: 345, side: -1 },
+    { id: 'sawpit', name: 'The Sawpit', at: 'logs', s: 55, span: 745, side: 1 },
   ],
   signs: [{ at: 'woodFork', s: -30, text: '◀ RIDGE ROUTE' }, { at: 'camels', s: -30, text: '◀ TREETOP LINE' }],
   branches: [

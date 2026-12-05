@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { DEFAULT_PROFILE, GutterProfile, shellSDF, channelDepth } from './profile';
+import { DEFAULT_PROFILE, GutterProfile, shellSDF, channelDepth, tubeTop } from './profile';
 import { layOrbs, type OrbTrail } from '../game/orbs';
 import { recordedLine } from '../game/orbLines';
 
@@ -130,110 +130,129 @@ export interface CourseLayout {
 /**
  * PITFALLS (v21). Founder, 2026-12-04/05: "having the new tube drop out from
  * underneath you, like in a pit ... to avoid that you've got to jump up over
- * it. Otherwise you fall, you go down in the down tunnel ... There needs to be
- * many more pitfalls ... you fall down the tube to the lower levels if you
- * don't do good."
+ * it. Otherwise you fall, you go down in the down tunnel ... you fall down the
+ * tube to the lower levels if you don't do good." And then: "it should feel
+ * like you're falling down a long tube ... you should be able to see it ...
+ * a warped out indentation of the course that's ahead of you. You wanna go up
+ * the walls around it. You wanna jump over it. But if you can't ... you roll
+ * down into this other tube ... it really feels like it's taking you on a
+ * completely different course."
  *
- * A pit is a break in the gutter, `len` metres long, whose far side carries on
- * `rise` metres higher (a smooth bump that comes back down after, so the rest
- * of the course doesn't move): you have to JUMP to make it across. Miss and you
- * drop into the LOWER ROUTE waiting `drop` metres below: an open catch gutter
- * straight under the pit, which swings out to one side and closes into a pipe,
- * climbs back up beside the course and merges in from the side `span` metres
- * further on. It follows the course above it, so it always closes exactly. A
- * lower level runs a slow current (`cap` m/s): easier, and a real loss of time.
- * Pits on a lower route drop you to the level below that.
+ * A pit is a SINKHOLE in the floor. The lower route starts exactly on the
+ * gutter's floor and peels away downward: the floor sags into it, then the
+ * tube plunges `drop` metres (45 by default, ~150 ft). Where its hollow cuts
+ * the floor above there is a hole, as wide as the lower tube and narrower than
+ * the gutter: ride the walls round it, jump it, or roll in and down. Deep down
+ * it's its own course, a dark weaving tube, and it rises gradually back up,
+ * swings out to the side and comes back in `span` metres further on. It's
+ * built from the course above it, so it always closes exactly. A lower level
+ * runs a slow current (`cap` m/s). Pits on a lower route drop you a level more.
  */
 export interface PitSpec {
-  /** The lower route's id and name ("The Underburrow"). */
+  /** The lower route's id and name ("The Foxhole"). */
   id: string;
   name: string;
-  /** Where the break starts on this gutter (segment label + metres). */
+  /** Where the sinkhole opens on this gutter (segment label + metres; on a lower route: catch, climb or merge). */
   at: string;
   s: number;
-  /** Break length (m), how much higher its far side is (m), how far below the lower route runs (m). */
-  len?: number;
-  rise?: number;
+  /** How deep the lower route dives (m). */
   drop?: number;
-  /** The side the lower route swings out to (+1 right, -1 left). */
+  /** The side it swings out to at the end (+1 right, -1 left). */
   side?: 1 | -1;
-  /** Metres along this gutter from the pit to where the lower route has merged back in. */
+  /** Metres along this gutter from the sinkhole to where the lower route has merged back in. */
   span?: number;
+  /** How far its own line weaves either side, deep down (m; 0 = straight under the course above). */
+  weave?: number;
   /** The lower route's top speed (m/s). */
   cap?: number;
   /** Pits on the lower route: down a further level. */
   pits?: PitSpec[];
 }
 export const PIT = {
-  /** The break's length: in a pipe, and in an open gutter (shorter: the lid caps a jump's height there). */
-  lenTube: 45, lenOpen: 35,
-  /** How much higher the far side is, in a pipe and in an open gutter. */
-  riseTube: 2.5, riseOpen: 1.4,
-  /** Over an open pit (and the 40 m before it) the lid stands this much higher, so a jump has its full arc. */
+  /** How deep a lower route dives under the gutter above (m), off the main line and a level further down. */
+  drop: 45, dropDeeper: 32,
+  /** The sinkhole: the floor sags `lip` m over `lipLen` m (the ball rolls in, the hole opens), then the tube plunges the rest of the way, reaching the bottom `dive` m along. */
+  lip: 12, lipLen: 70, dive: 170,
+  /** The lower route's tube: narrower than the gutter, so you can ride the walls round the hole (W 6 m; the gutter's floor alone is ±6). */
+  profile: { a: 2.4, rc: 3.6, H: 4.4, th: 0.32, lip: 0.45 } as GutterProfile,
+  /** Back up: a rise of riseK × the depth (m); out to the side (`out` m over `swing` m) before it comes near the gutter above; in from the side over `merge` m, sharing the hollow for the last `junction` m. */
+  riseK: 6.25, swing: 100, out: 24, merge: 120, junction: 80,
+  /** Its own line deep down: weaving `weave` m either side, `wave` m from one side to the other and back. */
+  weave: 22, wave: 340,
+  span: 600, cap: 55, capDeeper: 45,
+  /** Over an open sinkhole (and the 40 m before it) the lid stands this much higher, so a jump has its full arc. */
   lidLift: 1.5,
-  drop: 11, span: 400, cap: 48,
-  /**
-   * The lower route runs straight under the gutter above (in its frame: banked with
-   * it, `drop` below it), then at the end swings out to the side (`swing` m, `out` m
-   * across), climbs to the same level (`climb` m) and comes back in from the side
-   * (`merge` m), sharing the hollow for the last `junction` m.
-   */
-  swing: 100, out: 22, climb: 80, merge: 120, junction: 80,
 };
-/** Where a lower route `L` m long starts climbing back up (m along its parent): the start of its tail. */
-export const climbFrom = (L: number) => L - PIT.merge - PIT.climb;
-/** ...and where it starts swinging out to the side (the climb begins 60% of the way out). */
-const swingFrom = (L: number) => climbFrom(L) - PIT.swing * 0.6;
 
 /** How a lower route follows its parent gutter (made by the Course from a PitSpec). */
 export interface FollowSpec {
   parent: Track;
-  /** Parent arc length where it starts (just before the pit) and how far along the parent it runs. */
+  /** Parent arc length where it starts (the sinkhole) and how far along the parent it runs. */
   s0: number;
   span: number;
   drop: number;
   side: 1 | -1;
-  /** Pits on this lower route, at metres along the PARENT from s0 (resolved by the Course). */
-  pits: { t: number; len: number; rise: number }[];
+  weave: number;
+  /** Its own sinkholes, at metres along the PARENT from s0 (resolved by the Course). */
+  pits: { t: number }[];
 }
 
+const ssF = (u: number) => { const v = Math.max(0, Math.min(1, u)); return v * v * v * (v * (v * 6 - 15) + 10); };
+/** The phases of a lower route `L` m long (m along its parent): where it starts to rise, where it's swung right out, where it starts swinging, where it's back in its parent's frame. */
+export function followPhases(L: number, D: number) {
+  const r1 = L - PIT.merge, rise = PIT.riseK * D, r0 = r1 - rise;
+  // fully out to the side before its top comes within ~3 m of the floor above
+  const need = 1 - (tubeTop(PIT.profile) + 3) / D;
+  let u = 0.5; for (let k = 0; k < 30; k++) u += (need - ssF(u)) * 0.5;
+  const tOut = r0 + Math.max(0, Math.min(1, u)) * rise, sw0 = tOut - PIT.swing;
+  return { r0, r1, rise, tOut, sw0, rigid: sw0 - 30 };
+}
+/** Where a lower route `L` m long starts climbing back up (m along its parent). */
+export const climbFrom = (L: number, D = PIT.drop) => followPhases(L, D).r0;
+
 /** A lower route's path, finely sampled (see Track.buildFollow). */
-export interface FollowPath { pts: Vector3[]; parS: number[]; cum: number[]; off: (t: number) => [number, number]; }
+export interface FollowPath { pts: Vector3[]; ups: Vector3[]; parS: number[]; cum: number[]; off: (t: number) => [number, number]; blend: (t: number) => number; hole: number; }
 export function followPath(f: FollowSpec): FollowPath {
-  const ss = (u: number) => { const v = Math.max(0, Math.min(1, u)); return v * v * v * (v * (v * 6 - 15) + 10); };
-  const L = f.span, out = PIT.out * f.side, s0 = swingFrom(L), c0 = climbFrom(L), m0 = L - PIT.merge;
-  // the offset (dx across, dy up, in the parent's own banked frame) at t metres along the parent from s0
+  const ss = ssF;
+  const L = f.span, D = f.drop, ph = followPhases(L, D);
+  if (ph.r0 < PIT.dive - 20) throw new Error(`A lower route ${L} m long is too short for a ${D} m dive (it needs about ${Math.ceil(L + PIT.dive - 20 - ph.r0)} m)`);
+  const lipEnd = PIT.lipLen * 0.65;
+  const dive = (t: number) => -PIT.lip * ss(t / PIT.lipLen) - (D - PIT.lip) * ss((t - lipEnd) / (PIT.dive - lipEnd));
+  // its own line deep down: a long weave, calm round its own sinkholes (you line up for them)
+  const weaveEnv = (t: number) => {
+    let e = ss((t - PIT.dive) / 80) * (1 - ss((t - (ph.rigid - 90)) / 70));
+    for (const h of f.pits) e *= 1 - ss((t - (h.t - 170)) / 50) * (1 - ss((t - (h.t + PIT.dive)) / 60));
+    return e;
+  };
   const off = (t: number): [number, number] => {
-    const dx = out * ss((t - s0) / PIT.swing) * (1 - ss((t - m0) / PIT.merge));
-    let dy = -f.drop * (1 - ss((t - c0) / PIT.climb));
-    for (const p of f.pits) dy += p.rise * pitBump(t - p.t, p.len);
+    const dx = f.side * PIT.out * ss((t - ph.sw0) / PIT.swing) * (1 - ss((t - ph.r1) / PIT.merge))
+      + f.weave * Math.sin((2 * Math.PI * (t - PIT.dive)) / PIT.wave) * weaveEnv(t);
+    const dy = dive(t) * (1 - ss((t - ph.r0) / ph.rise));
     return [dx, dy];
   };
-  const pts: Vector3[] = [], parS: number[] = [];
+  // the frame its offset is measured in: the gutter above's own (banked) frame where they're
+  // close, so the two cross-sections can never overlap; deep down, that frame with its bank
+  // taken out (so a banked turn above doesn't tip the route below up and down)
+  const blend = (t: number) => ss((t - 5) / (PIT.dive - 5)) * (1 - ss((t - (ph.rigid - 80)) / 80));
+  const pts: Vector3[] = [], ups: Vector3[] = [], parS: number[] = [];
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
-  // the parent's own pit bumps are smoothed out of the lower route (a level, easy run under them)
-  const bumps = f.parent.pitsAt.filter((p) => p.s0 + p.len + 100 > f.s0 && p.s0 < f.s0 + L);
+  const Rf = new Vector3(), Uf = new Vector3(), Rb = new Vector3(), Ub = new Vector3(), up = new Vector3(0, 1, 0);
   for (let t = 0; t <= L + 1e-6; t += 0.25) {
     f.parent.frameAtS(f.s0 + t, P, T, U, R);
-    let [dx, dy] = off(t);
-    for (const b of bumps) dy -= b.rise * pitBump(f.s0 + t - b.s0, b.len);
-    // (rigid in the parent's frame, bank and all: the two cross-sections never overlap,
-    // however the gutter above banks and twists; the swing out and the climb back up are
-    // set on a level stretch, so a sideways offset doesn't tip the route up or down)
-    pts.push(P.clone().addScaledVector(R, dx).addScaledVector(U, dy));
+    const [dx, dy] = off(t), b = blend(t);
+    Rf.copy(T).cross(up);
+    if (Rf.lengthSq() > 0.04) { Rf.normalize(); if (Rf.dot(R) < 0) Rf.negate(); Uf.copy(Rf).cross(T).normalize(); if (Uf.dot(U) < 0) Uf.negate(); } else { Rf.copy(R); Uf.copy(U); }
+    Rb.copy(R).lerp(Rf, b).normalize(); Ub.copy(U).lerp(Uf, b).normalize();
+    pts.push(P.clone().addScaledVector(Rb, dx).addScaledVector(Ub, dy));
+    ups.push(Ub.clone());
     parS.push(t);
   }
   const cum = [0];
   for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + pts[k].distanceTo(pts[k - 1]));
-  return { pts, parS, cum, off };
-}
-
-/** The smooth bump a pit puts in its gutter: 0 before, rising to 1 across the break, back to 0 over the next 100 m. */
-export function pitBump(x: number, len: number): number {
-  const ss = (u: number) => { const v = Math.max(0, Math.min(1, u)); return v * v * v * (v * (v * 6 - 15) + 10); };
-  if (x <= 0) return 0;
-  if (x < len) return ss(x / len);
-  return 1 - ss((x - len) / 100);
+  // the hole: where its hollow still cuts the floor above (its roof not yet below it)
+  let hole = 0;
+  while (hole < L && off(hole)[1] + tubeTop(PIT.profile) + PIT.profile.th > -0.3) hole += 0.5;
+  return { pts, ups, parS, cum, off, blend, hole };
 }
 
 /** A branch gutter that starts near a point on the main course, offset in that point's frame. */
@@ -270,7 +289,8 @@ export interface BranchSpec {
 }
 
 /** A stretch where two tracks share their hollow (free space is the union of both). */
-export interface Junction { a: number; b: number; aS: [number, number]; bS: [number, number]; }
+/** Two gutters sharing a hollow over these stretches (a split or a merge). `sink`: a pitfall's sinkhole (b drops away under a's floor). */
+export interface Junction { a: number; b: number; aS: [number, number]; bS: [number, number]; sink?: boolean; }
 
 export interface Obstacle extends ObstacleSpec { y: number; kind: 'block' | 'barrier' | 'gate' | 'post'; }
 
@@ -323,8 +343,10 @@ export class Track {
   readonly layout: CourseLayout;
   /** (v20) The orbs to catch on this gutter (laid by its Course; null for a bare Track). */
   orbs: OrbTrail | null = null;
-  /** (v21) The pitfalls on this gutter: where each break starts (m), how long it is, how much higher its far side. */
-  readonly pitsAt: { s0: number; len: number; rise: number }[] = [];
+  /** (v21) The pitfalls on this gutter: where each sinkhole opens (m) and how long the hole is. */
+  readonly pitsAt: { s0: number; len: number }[] = [];
+  /** (v21) A lower route: how long the hole is at its top, where it peels away from the floor above. */
+  holeLen = 0;
 
   constructor(layout: CourseLayout) {
     this.layout = { ...layout, segments: applyFlowLimits(layout.segments) };
@@ -745,8 +767,8 @@ export class Track {
       r.set(1, 0, 0).applyQuaternion(q);
     };
 
-    // (v21) PITFALLS on this gutter: where each break is, so the turtle can lift its far side
-    const pitsHere = this.pitsAt;
+    // (v21) PITFALLS on this gutter: where each sinkhole opens (its length is set once its
+    // lower route is built)
     {
       const starts = new Map<string, number>();
       let acc = 0;
@@ -754,18 +776,9 @@ export class Track {
       for (const p of this.layout.pits ?? []) {
         const b = starts.get(p.at);
         if (b === undefined) throw new Error(`Unknown pit anchor ${p.at}`);
-        // (a pipe has no lid, so its far side can be higher; in the open the lid caps the jump)
-        let acc2 = 0, seg = this.layout.segments[0];
-        for (const sg of this.layout.segments) { if (acc2 + sg.len > b + p.s) { seg = sg; break; } acc2 += sg.len; }
-        pitsHere.push({ s0: b + p.s, len: p.len ?? (seg.tube ? PIT.lenTube : PIT.lenOpen), rise: p.rise ?? (seg.tube ? PIT.riseTube : PIT.riseOpen) });
+        this.pitsAt.push({ s0: b + p.s, len: 50 });
       }
     }
-    // the bump's slope at arc length s, in degrees of extra pitch
-    const bumpPitch = (s: number) => {
-      let a = 0;
-      for (const p of pitsHere) { const e = 0.25; a += p.rise * (pitBump(s - p.s0 + e, p.len) - pitBump(s - p.s0 - e, p.len)) / (2 * e); }
-      return Math.atan(a) * 180 / Math.PI;
-    };
     frameAt(yaw, pitch, bank);
     writeSample(0, false, false);
     this.tubeK[0] = this.layout.segments[0]?.tube ? 1 : 0;
@@ -785,14 +798,13 @@ export class Track {
         const uu = k / steps;
         const um = (k - 0.5) / steps;
         // midpoint orientation for integration accuracy
-        const sMid = sGlobal + this.ds * 0.5, sEnd = sGlobal + this.ds;
-        frameAt(y0 + dy * ss(um), p0 + (p1 - p0 + loopAdd) * ss(um) + (pitsHere.length ? bumpPitch(sMid) : 0), b0 + (b1 - b0 + rollAdd) * ss(um));
+        frameAt(y0 + dy * ss(um), p0 + (p1 - p0 + loopAdd) * ss(um), b0 + (b1 - b0 + rollAdd) * ss(um));
         // Integrate along the un-banked forward direction (bank does not change path)
         pos.addScaledVector(t, this.ds);
         const sh = shift * ss(uu);
         pos.addScaledVector(r, sh - shiftPrev);
         shiftPrev = sh;
-        frameAt(y0 + dy * ss(uu), p0 + (p1 - p0 + loopAdd) * ss(uu) + (pitsHere.length ? bumpPitch(sEnd) : 0), b0 + (b1 - b0 + rollAdd) * ss(uu));
+        frameAt(y0 + dy * ss(uu), p0 + (p1 - p0 + loopAdd) * ss(uu), b0 + (b1 - b0 + rollAdd) * ss(uu));
         curOpen = !!seg.openSky || !!this.layout.openStart;
         curFx = [seg.fx?.flow ?? 0, seg.fx?.pulse ?? 0, seg.fx?.twist ?? 0];
         this.tubeK[i] = seg.tube ? 1 : 0;
@@ -800,7 +812,7 @@ export class Track {
         this.lift[i] = seg.lift ?? 0;
         this.wallXL[i] = seg.wall?.L ?? 0; this.wallXR[i] = seg.wall?.R ?? 0;
         this.widen[i] = seg.widen ?? 1;
-        writeSample(i, !!seg.tunnel, !!seg.gap || pitsHere.some((p) => sEnd >= p.s0 && sEnd <= p.s0 + p.len));
+        writeSample(i, !!seg.tunnel, !!seg.gap);
         i++;
         sGlobal += this.ds;
       }
@@ -818,15 +830,13 @@ export class Track {
 
   /**
    * A LOWER ROUTE (v21): this gutter follows `f.parent`'s path from f.s0 for
-   * f.span metres, offset in the parent's frame: straight under the pit (an open
-   * catch gutter), out to one side as it closes into a pipe, back up level, then
-   * in from the side to merge exactly onto the parent. Its own pits lift it the
-   * same way the turtle lifts a parent's.
+   * f.span metres, offset below and beside it (see followPath): a pipe that peels
+   * away from the floor above (the sinkhole), plunges, weaves its own line deep
+   * down, rises back, swings out and comes in from the side to merge exactly.
    */
   private buildFollow(f: FollowSpec, fp: FollowPath) {
     const par = f.parent, ds = this.ds, L = f.span, mg = PIT.merge;
-    const { pts, parS, cum } = fp;
-    const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
+    const { pts, ups, parS, cum } = fp;
     let k = 0;
     const tmp = new Vector3(), uu = new Vector3(), tt = new Vector3(), rr = new Vector3();
     let yawPrev = NaN;
@@ -836,11 +846,11 @@ export class Track {
       const a = (s - cum[k]) / Math.max(1e-9, cum[k + 1] - cum[k]);
       tmp.copy(pts[k]).lerp(pts[k + 1], a);
       const tPar = parS[k] + (parS[k + 1] - parS[k]) * a;
-      // forward from the path; up from the parent's up, squared off against it
+      // forward from the path; up from the frame its offset is measured in, squared off against it
       const k0 = Math.max(0, k - 2), k1 = Math.min(pts.length - 1, k + 3);
       tt.copy(pts[k1]).sub(pts[k0]).normalize();
-      par.frameAtS(f.s0 + tPar, P, T, U, R);
-      uu.copy(U).addScaledVector(tt, -U.dot(tt)).normalize();
+      uu.copy(ups[k]).lerp(ups[k + 1], a);
+      uu.addScaledVector(tt, -uu.dot(tt)).normalize();
       rr.copy(tt).cross(uu).normalize();
       this.P[i * 3] = tmp.x; this.P[i * 3 + 1] = tmp.y; this.P[i * 3 + 2] = tmp.z;
       this.T[i * 3] = tt.x; this.T[i * 3 + 1] = tt.y; this.T[i * 3 + 2] = tt.z;
@@ -851,29 +861,21 @@ export class Track {
       if (Number.isFinite(yawPrev)) { while (yawD - yawPrev > 180) yawD -= 360; while (yawD - yawPrev < -180) yawD += 360; }
       yawPrev = yawD;
       const pi = par.idx(f.s0 + tPar);
-      this.angles[i * 3] = yawD; this.angles[i * 3 + 1] = Math.asin(Math.max(-1, Math.min(1, tt.y))) * 180 / Math.PI; this.angles[i * 3 + 2] = par.angles[pi * 3 + 2];
-      // what it is here: an open catch gutter under the pit, a pipe once it's well out
-      // to the side, and at the merge the same as the gutter it's merging into
-      // what it is here: an open gutter under the one above (a pipe's top would reach up
-      // into it), a pipe once it's out to the side and climbing beside it, and through the
-      // merge the same as the gutter it's merging into
+      this.angles[i * 3] = yawD; this.angles[i * 3 + 1] = Math.asin(Math.max(-1, Math.min(1, tt.y))) * 180 / Math.PI; this.angles[i * 3 + 2] = par.angles[pi * 3 + 2] * (1 - fp.blend(tPar));
+      // a pipe all the way (where it peels off the floor above, the part of it inside the
+      // gutter's hollow is cut away: that's the hole), and through the merge the same as the
+      // gutter it's merging into
       const merging = tPar > L - mg * 0.6;
-      this.tubeK[i] = merging ? (par.tubeK[pi] > 0.5 ? 1 : 0) : tPar > climbFrom(L) && Math.abs(fp.off(tPar)[0]) >= 18 ? 1 : 0;
+      this.tubeK[i] = merging ? (par.tubeK[pi] > 0.5 ? 1 : 0) : 1;
       this.warpCap[i] = this.layout.speedCap ?? 0;
       this.fxMode[i * 3] = par.fxMode[pi * 3]; this.fxMode[i * 3 + 1] = par.fxMode[pi * 3 + 1]; this.fxMode[i * 3 + 2] = par.fxMode[pi * 3 + 2];
-      this.gap[i] = f.pits.some((p) => tPar >= p.t && tPar <= p.t + p.len) ? 1 : 0;
     }
-    // its own pits, in its own metres
-    for (const p of f.pits) {
-      const first = (() => { for (let i = 0; i < this.n; i++) if (this.gap[i] && (i === 0 || !this.gap[i - 1]) && Math.abs(i * ds - this.sOfT(fp, p.t)) < 30) return i; return -1; })();
-      if (first < 0) continue;
-      let last = first;
-      while (last < this.n - 1 && this.gap[last + 1]) last++;
-      this.pitsAt.push({ s0: first * ds, len: (last - first) * ds, rise: p.rise });
-    }
+    this.holeLen = this.sOfT(fp, fp.hole);
+    // its own sinkholes, in its own metres
+    for (const p of f.pits) this.pitsAt.push({ s0: this.sOfT(fp, p.t), len: 50 });
     // labels for hints and for pits further down
     this.segmentStarts.push({ s: 0, label: 'catch' });
-    this.segmentStarts.push({ s: this.sOfT(fp, climbFrom(L)), label: 'climb' });
+    this.segmentStarts.push({ s: this.sOfT(fp, climbFrom(L, f.drop)), label: 'climb' });
     this.segmentStarts.push({ s: this.sOfT(fp, L - mg), label: 'merge' });
   }
 
@@ -919,6 +921,11 @@ export class Track {
     return channelDepth(x, y, this.profileAtFast(s), this.tubeAt(s));
   }
   isGap(s: number) { return this.gap[this.idx(s)] === 1; }
+  /** (v21) In a pitfall's sinkhole (the stretch where the hole is open in the floor). */
+  holeAt(s: number) {
+    for (const p of this.pitsAt) if (s >= p.s0 && s <= p.s0 + p.len) return true;
+    return false;
+  }
   /** (v21) Over a pitfall's break, or in the 40 m run-up to it (where you jump). */
   inPitZone(s: number) {
     for (const p of this.pitsAt) if (s > p.s0 - 40 && s < p.s0 + p.len) return true;
@@ -1105,10 +1112,59 @@ const sfP = new Vector3(), sfT = new Vector3(), sfU = new Vector3(), sfR = new V
 const sfQ = new Vector3(), sfQT = new Vector3(), sfQU = new Vector3(), sfQR = new Vector3();
 export function splitFill(A: Track, sA: number, B: Track, sB: number, x: number, y: number): { d: number; gx: number; gy: number; hs: number; bx: number; by: number } | null {
   if (A.tubeAt(sA) < 0.5 || B.tubeAt(sB) < 0.5) return null;
+  // (not where a pitfall's lower route peels away under the floor: that's a hole, not a fork)
+  if ((B.layout.follow?.parent === A && sB < B.holeLen + 12) || (A.layout.follow?.parent === B && sA < A.holeLen + 12)) return null;
   const pa = A.profileAt(sA), pb = B.profileAt(sB);
   const H = pa.H, W = pa.a + pa.rc;
   A.frameAtS(sA, sfP, sfT, sfU, sfR);
   B.frameAtS(sB, sfQ, sfQT, sfQU, sfQR);
+  // (v22) two DIFFERENT pipes (a pitfall's narrower lower route merging back into its
+  // gutter): the capsule below only fits a pipe whose crown is a half-circle sitting on
+  // walls at least as tall as it's wide (in a narrower, lower pipe it dips under the floor
+  // and you fall through). There the shared hollow is the sweep of the one pipe's shape
+  // into the other's, its floor, fillets and crown all blending across.
+  // (The same goes for two of those narrower pipes: a lower route merging into another.)
+  if (pa.H < W || pb.H < pb.a + pb.rc || Math.abs(pa.H - pb.H) > 0.05 || Math.abs(W - pb.a - pb.rc) > 0.05) return sweepFill(pa, pb, x, y);
+  return capsuleFill(pa, pb, x, y);
+}
+const sweepProf: GutterProfile = { ...DEFAULT_PROFILE };
+const lerpProf = (pa: GutterProfile, pb: GutterProfile, t: number) => {
+  sweepProf.a = pa.a + (pb.a - pa.a) * t; sweepProf.rc = pa.rc + (pb.rc - pa.rc) * t; sweepProf.H = pa.H + (pb.H - pa.H) * t;
+  return sweepProf;
+};
+function sweepFill(pa: GutterProfile, pb: GutterProfile, x: number, y: number) {
+  // B's floor centre in A's cross-section
+  const cx = sfQ.x - sfP.x, cy = sfQ.y - sfP.y, cz = sfQ.z - sfP.z;
+  const bx = cx * sfR.x + cy * sfR.y + cz * sfR.z, byf = cx * sfU.x + cy * sfU.y + cz * sfU.z;
+  const ox = Math.hypot(bx, byf);
+  const k = Math.max(0, Math.min(1, (ox - SPLIT.start) / (SPLIT.full - SPLIT.start)));
+  const top = Math.min(tubeTop(pa), byf + tubeTop(pb));
+  const hs = top * k * k * (3 - 2 * k);
+  if (hs >= top - 0.01) return null;
+  // depth inside the pipe shape slid t of the way across (and blended toward B's shape)
+  const D = (t: number, px: number, py: number) => channelDepth(px - bx * t, py - byf * t, lerpProf(pa, pb, t), 1);
+  // the sweep's depth: the deepest of them (one hump in t: coarse, then golden-section)
+  let bt = 0, bd = -Infinity;
+  for (let i = 0; i <= 8; i++) { const d = D(i / 8, x, y); if (d > bd) { bd = d; bt = i / 8; } }
+  let lo = Math.max(0, bt - 0.125), hi = Math.min(1, bt + 0.125);
+  const g = 0.381966;
+  let t1 = lo + g * (hi - lo), t2 = hi - g * (hi - lo), d1 = D(t1, x, y), d2 = D(t2, x, y);
+  for (let it = 0; it < 10; it++) {
+    if (d1 > d2) { hi = t2; t2 = t1; d2 = d1; t1 = lo + g * (hi - lo); d1 = D(t1, x, y); }
+    else { lo = t1; t1 = t2; d1 = d2; t2 = hi - g * (hi - lo); d2 = D(t2, x, y); }
+  }
+  if (d1 > bd) { bd = d1; bt = t1; } if (d2 > bd) { bd = d2; bt = t2; }
+  const above = y - hs;
+  if (bd < above) {
+    const e = 0.01;
+    let gx = D(bt, x + e, y) - D(bt, x - e, y), gy = D(bt, x, y + e) - D(bt, x, y - e);
+    const l = Math.hypot(gx, gy) || 1; gx /= l; gy /= l;
+    return { d: bd, gx, gy, hs, bx, by: byf + pb.H };
+  }
+  return { d: above, gx: 0, gy: 1, hs, bx, by: byf + pb.H };
+}
+function capsuleFill(pa: GutterProfile, pb: GutterProfile, x: number, y: number) {
+  const H = pa.H, W = pa.a + pa.rc;
   // B's pipe centre in A's cross-section
   const cx = sfQ.x + sfQU.x * pb.H - sfP.x, cy = sfQ.y + sfQU.y * pb.H - sfP.y, cz = sfQ.z + sfQU.z * pb.H - sfP.z;
   const bx = cx * sfR.x + cy * sfR.y + cz * sfR.z, by = cx * sfU.x + cy * sfU.y + cz * sfU.z;
@@ -1142,7 +1198,7 @@ export class Course {
   /** Distance along the course from the start to where each gutter begins (0 for the main course). */
   readonly startS: number[] = [0];
   /** (v21) Every pitfall: the gutter it's on, where the break starts and how long it is, the lower route it drops you to (indices into `all`), its level (1 = off the main line). */
-  readonly pits: { gutter: number; s0: number; len: number; rise: number; route: number; level: number; mergeS: number }[] = [];
+  readonly pits: { gutter: number; s0: number; len: number; route: number; level: number; mergeS: number }[] = [];
   /** Nets clear of every other gutter, then fitted above the ground (call once the world exists). */
   fitNets(groundHeight?: (x: number, z: number) => number) {
     for (const t of this.all) {
@@ -1235,20 +1291,21 @@ export class Course {
       (specs ?? []).forEach((p, k) => {
         const at = parent.pitsAt[k];
         if (!at) throw new Error(`Pit ${p.id} isn't on its gutter`);
-        const span = p.span ?? PIT.span, s0 = at.s0 - 4;
+        const span = p.span ?? PIT.span, s0 = at.s0, drop = p.drop ?? (level === 1 ? PIT.drop : PIT.dropDeeper);
         if (s0 + span > parent.length - 5) throw new Error(`Pit ${p.id}: its lower route runs past the end of ${parent.layout.id}`);
-        const labelT = (l: string) => l === 'catch' ? 0 : l === 'climb' ? climbFrom(span) : l === 'merge' ? span - PIT.merge : NaN;
+        const labelT = (l: string) => l === 'catch' ? 0 : l === 'climb' ? climbFrom(span, drop) : l === 'merge' ? span - PIT.merge : NaN;
         const subs = (p.pits ?? []).map((q) => {
           const t = labelT(q.at) + q.s;
           if (!Number.isFinite(t)) throw new Error(`Pit ${q.id}: anchor ${q.at} (a lower route has catch, climb, merge)`);
-          // (a lower route is an open gutter wherever it's under the one above)
-          return { t, len: q.len ?? PIT.lenOpen, rise: q.rise ?? PIT.riseOpen };
+          return { t };
         });
         const tr = new Track({
           id: p.id, name: p.name, segments: [], obstacles: [], hints: [], openStart: true, openEnd: true, checkpointEvery: 1e9,
-          speedCap: p.cap ?? (level === 1 ? PIT.cap : PIT.cap - 10),
-          follow: { parent, s0, span, drop: p.drop ?? PIT.drop, side: p.side ?? 1, pits: subs },
+          profile: PIT.profile,
+          speedCap: p.cap ?? (level === 1 ? PIT.cap : PIT.capDeeper),
+          follow: { parent, s0, span, drop, side: p.side ?? 1, weave: p.weave ?? PIT.weave, pits: subs },
         });
+        at.len = tr.holeLen;
         const bi = this.branches.length + 1, sEnd = s0 + span;
         this.startS.push(this.startS[pi] + s0);
         // it closes exactly (it follows its parent), give or take the resampling
@@ -1256,34 +1313,39 @@ export class Course {
         parent.frameAtS(sEnd, P, T, U, R);
         const e = (tr.n - 1) * 3;
         this.rejoinError.push(Math.hypot(P.x - tr.P[e], P.y - tr.P[e + 1], P.z - tr.P[e + 2]));
+        // the sinkhole: the two share a hollow where the lower route peels away under the floor
+        this.junctions.push({ a: pi, b: bi, aS: [s0 - 2, s0 + tr.holeLen + 6], bS: [0, tr.holeLen + 8], sink: true });
         this.junctions.push({ a: pi, b: bi, aS: [sEnd - PIT.junction - 2, sEnd + 2], bS: [tr.length - PIT.junction, tr.length] });
         // the warning, a couple of seconds out (or, if another hint is up just then, once
-        // that one has had a moment, and never later than ~45 m before the break)
+        // that one has had a moment, and never later than ~45 m before the hole)
         let hs = at.s0 - 150;
         for (const h of parent.hints) if (h.s > at.s0 - 150 && h.s < at.s0) hs = Math.max(hs, Math.min(h.s + 60, at.s0 - 45));
-        parent.hints.push({ s: hs, text: level === 1 ? 'PITFALL AHEAD — JUMP to stay on the fast line!' : 'PITFALL — JUMP, or drop another level!' });
+        parent.hints.push({ s: hs, text: level === 1 ? 'SINKHOLE AHEAD — jump it or ride the wall round it!' : 'SINKHOLE — jump it, or drop another level!' });
         parent.hints.sort((a, b) => a.s - b.s);
-        tr.hints.push({ s: 12, text: level === 1 ? `Down to ${p.name}: the long way round` : `${p.name}: down another level` });
+        tr.hints.push({ s: 20, text: level === 1 ? `Down into ${p.name}!` : `${p.name}: down another level!` });
         this.branches.push(tr);
-        this.pits.push({ gutter: pi, s0: at.s0, len: at.len, rise: at.rise, route: bi, level, mergeS: sEnd });
+        this.pits.push({ gutter: pi, s0: at.s0, len: at.len, route: bi, level, mergeS: sEnd });
         addPits(bi, tr, p.pits, level + 1);
       });
     };
     addPits(0, this.main, layout.pits, 1);
     this.all = [this.main, ...this.branches];
     this.fitNets();
-    // (v21) back to the designed width through every split and merge
+    // (v21) back to the designed width through every split and merge (not round a sinkhole:
+    // the gutter stays wide there, so you can ride the walls round the hole)
     this.all.forEach((t, k) => {
       const ex: [number, number][] = [];
-      for (const j of this.junctions) { if (j.a === k) ex.push(j.aS); if (j.b === k) ex.push(j.bS); }
+      for (const j of this.junctions) { if (j.sink) continue; if (j.a === k) ex.push(j.aS); if (j.b === k) ex.push(j.bS); }
       if (ex.length) t.applyGameWidth(ex);
     });
     // (v20) the orbs, clear of every split and merge
     if (GAME.orbs) this.all.forEach((t, k) => {
       const ex: [number, number][] = [];
       for (const j of this.junctions) { if (j.a === k) ex.push(j.aS); if (j.b === k) ex.push(j.bS); }
-      // (none where you land in a pitfall's lower route: you come down anywhere across it)
-      if (t.layout.follow) ex.push([0, 180]);
+      // (none in the run-up to a sinkhole, where you line up to jump it or ride round it, and
+      // none down the plunge into a lower route)
+      for (const p of t.pitsAt) ex.push([p.s0 - 70, p.s0 + p.len + 10]);
+      if (t.layout.follow) ex.push([0, PIT.dive + 40]);
       t.orbs = layOrbs(t, ex, k + 1, 1.15, GAME.recordedOrbLines ? recordedLine(this.main.layout.id, t) : null);
     });
   }

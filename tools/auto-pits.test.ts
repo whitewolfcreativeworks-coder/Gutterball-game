@@ -32,7 +32,7 @@ it('auto pits', () => {
       run.update(1 / 60, pp.decide(run.ball, 1 / 60));
       if (run.falls > fl) { lost.push(`LOST on ${course.all[k0].layout.id}@${s0.toFixed(0)} x ${x0.toFixed(1)} y ${y0.toFixed(1)}`); pp.crashed(run.ball); }
       const zone = process.env.AUTO_ZONE?.split('-').map(Number);
-      const inZone = zone && run.ball.activeIndex === 0 && run.ball.proj.s > zone[0] && run.ball.proj.s < zone[1];
+      const zk = process.env.AUTO_ZONE_ID ? course.all.findIndex((t) => t.layout.id === process.env.AUTO_ZONE_ID) : 0, inZone = zone && run.ball.activeIndex === zk && run.ball.proj.s > zone[0] && run.ball.proj.s < zone[1] && lost.length < 400;
       if (inZone || (process.env.AUTO_TRACE && run.time - lastLog > 2)) { lastLog = run.time; lost.push(`t${run.time.toFixed(2)} ${course.all[run.ball.activeIndex].layout.id}@${run.ball.proj.s.toFixed(0)} v${run.ball.v.length().toFixed(0)} x${run.ball.proj.x.toFixed(1)} y${run.ball.proj.y.toFixed(1)} c${run.ball.contact ? 1 : 0} ${run.ball.contained} tube${run.ball.track.tubeAt(run.ball.proj.s).toFixed(2)} sp=${course.all.map((tk, i) => { const p = run.ball.projs[i]; return Math.abs(p.along) < 3 && i ? `${tk.layout.id}:${p.s.toFixed(0)},${p.x.toFixed(1)},${p.y.toFixed(1)}` : ''; }).filter(Boolean).join(' ')}`); }
       run.pendingEvents.length = 0;
       if (run.ball.activeIndex !== last) { last = run.ball.activeIndex; via.push(`${course.all[last].layout.id}@${Math.round(course.startS[last] + run.ball.proj.s)}`); }

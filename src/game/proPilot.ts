@@ -157,7 +157,7 @@ export class ProPilot {
 
     // a gap coming up: line up dead straight in the middle for the jump
     let gapAhead = false;
-    for (let d = 0; d < Math.max(60, speed * 2); d += 3) if (tr.isGap(s + d)) { gapAhead = true; break; }
+    for (let d = 0; d < Math.max(60, speed * 2); d += 3) if (tr.isGap(s + d) || tr.holeAt(s + d)) { gapAhead = true; break; }
     if (gapAhead && blocked(0) < 0) targetX = 0;
 
     // ---- trigger pads: climb the wall to roll over the next one ----
@@ -182,13 +182,14 @@ export class ProPilot {
 
     // ---- jumps ----
     let jump = false;
-    for (let d = 0; d < speed * 0.3; d += 1) if (tr.isGap(s + d)) {
+    // (a pitfall's sinkhole: always jump it, a fraction of a second before it opens)
+    for (let d = 0; d < speed * 0.3; d += 1) if (tr.pitsAt.some((p) => Math.abs(p.s0 - (s + d)) < 1.5)) { jump = true; this.say('GAP'); break; }
+    if (!jump) for (let d = 0; d < speed * 0.3; d += 1) if (tr.isGap(s + d)) {
       // flying fast, a short gap is just a skim: the ball drops only centimetres crossing it,
       // and a jump would only throw it high (and long) off the far side
       let len = 0; while (len < 80 && tr.isGap(s + d + len)) len += 1;
       const sink = 4.9 * (len / speed) ** 2;
-      // (never over a pitfall: its far side stands higher, so a skim drops you into it)
-      if ((this.insane || this.pace >= 0.7) && sink < 0.45 && !tr.pitsAt.some((p) => Math.abs(p.s0 - (s + d)) < 3)) { this.say('GAP'); break; }
+      if ((this.insane || this.pace >= 0.7) && sink < 0.45) { this.say('GAP'); break; }
       jump = true; this.say('GAP'); break;
     }
     if (blocked(pr.x) >= 0 && blocked(pr.x) < speed * 0.3 && bestScore < 100) jump = true;
@@ -202,7 +203,7 @@ export class ProPilot {
       let clear = true;
       for (let d = 0; d < 60 && clear; d += 4) {
         const q = s + d;
-        if (tr.tubeAt(q) > 0.05 || tr.isTunnel(q) || tr.isGap(q) || tr.isSteepOrInverted(q) || tr.openSky[tr.idx(q)]) clear = false;
+        if (tr.tubeAt(q) > 0.05 || tr.isTunnel(q) || tr.isGap(q) || tr.holeAt(q) || tr.isSteepOrInverted(q) || tr.openSky[tr.idx(q)]) clear = false;
       }
       if (drop < -0.07 && clear && blocked(pr.x) < 0) { jump = true; this.airT = 3; this.say('AIR', 1.2); }
     }
@@ -216,7 +217,7 @@ export class ProPilot {
     if (magnet) this.say('GRIP', 0.4);
     // (never over a gap: the beam would pull you down into it. Wait till you're across.)
     let overGap = false;
-    for (let d = -4; d < 30; d += 2) if (tr.isGap(s + d)) { overGap = true; break; }
+    for (let d = -4; d < 30; d += 2) if (tr.isGap(s + d) || tr.holeAt(s + d)) { overGap = true; break; }
     // (ripping: beam back down sooner. Air is slow, the gutter is fast)
     // (not in a pipe: it holds you anyway, and the beam would stick you to its ceiling)
     if (ball.airborne && ball.airborneTime > 0.4 - 0.25 * this.pace && climb === 0 && !overGap && tr.tubeAt(s) < 0.5) { magnet = true; this.say('BEAM', 0.5); }

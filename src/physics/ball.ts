@@ -353,9 +353,20 @@ export class BallPhysics {
       }
       // a tube split: the divider grows up from the floor; above it the two pipes share one hollow
       const fill = splitFill(this.tracks[ai], sA, this.tracks[other], po.s, this.proj.x, this.proj.y);
-      if (fill && fill.d > res) {
-        out.set(0, 0, 0).addScaledVector(this.proj.R, fill.gx).addScaledVector(this.proj.U, fill.gy).normalize();
-        res = fill.d;
+      if (fill) {
+        if (fill.d > res) {
+          out.set(0, 0, 0).addScaledVector(this.proj.R, fill.gx).addScaledVector(this.proj.U, fill.gy).normalize();
+          res = fill.d;
+        }
+        // (v22) and the shared hollow's own skin wherever it runs outside both gutters' hollows
+        // (its roof from crown to crown, over the cusp where the two pipes meet): a ball riding
+        // the roof through a merge stays in, it doesn't go out through the top
+        const th = this.track.profile.th, skin = Math.max(fill.d, -fill.d - th, cA, cB);
+        if (skin < res) {
+          const sg = fill.d > -th / 2 ? 1 : -1;
+          out.set(0, 0, 0).addScaledVector(this.proj.R, sg * fill.gx).addScaledVector(this.proj.U, sg * fill.gy).normalize();
+          res = skin;
+        }
       }
       return res;
     }
@@ -614,7 +625,7 @@ export class BallPhysics {
       // the current goes calm approaching and through a split, so you have time to pick a side
       let calm = false;
       for (const j of this.junctions) {
-        if (j.bS[0] !== 0) continue; // only split starts (not merges)
+        if (j.bS[0] !== 0 || j.sink) continue; // only split starts (not merges, nor sinkholes)
         if (this.activeIndex === j.a && pr.s > j.aS[0] - 60 && pr.s < j.aS[1]) calm = true;
         if (this.activeIndex === j.b && pr.s < j.bS[1]) calm = true;
       }

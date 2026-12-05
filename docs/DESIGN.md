@@ -31,50 +31,57 @@ The two harder stars pull against each other: speed makes the orbs harder to hol
 - **Covered tunnels are vaulted:** a planked arch with timber ribs, lanterns and a warm strip of light along the crown, under a pitched roof. They used to be a flat ceiling the sun never reached, which read as a black slab.
 - **The ribs over the open gutter are back.** v20's widening had switched them off by mistake.
 
-## Pitfalls (v21)
+## Pitfalls: sinkholes into black-hole tubes (v21, deepened in v22)
 
 > "Instead of the left right thing ... having the new tube drop out from underneath you, like in a pit type thing, like a roller coaster you go down, and to avoid that you've got to jump up over it. Otherwise you fall, you go down in the down tunnel ... the pitfalls are literally that you fall down, you go down into other tubes that give you a slower time ... the main tube's hard, and then you kind of fall down to a lower tube level, and then you could even fall down to an even lower tube level, which is super easy ... that way you could race people." (founder, 2026-12-04)
 >
 > "I only went down one pitfall on wood. There needs to be many more pitfalls. Where you fall down the tube to the lower levels if you don't do good?" (founder, 2026-12-05)
+>
+> "I love the pitfalls. The thing is, you don't fall very far ... it should feel like you're falling down a long tube ... you should be able to see it. Should be like a warped out indentation of the course that's ahead of you. You wanna go up the walls around it. You wanna jump over it. But if you can't ... you roll down into this other tube. But it really feels like it's taking you on a completely different course ... each time you fall into one of these pitfall black hole tubes, your experience changes ... left-right splits can still be there occasionally." (founder, 2026-12-05)
 
-Left/right tube splits never felt good: at speed in a pipe it's hard to tell what's happening when you have to choose. A **pitfall** replaces the choice with a skill. The gutter breaks off ahead of you, and the jump is how you stay on the fast line.
+Left/right tube splits never felt good: at speed in a pipe it's hard to tell what's happening when you have to choose. A **pitfall** replaces the choice with a skill. v21 made it a break in the gutter with a lower gutter 11 m below. That was fun, but it felt like falling one storey. In v22 a pitfall is a **sinkhole**: the floor ahead sags and opens into a tube that plunges 45 m and takes you off on a different course.
 
-**Timberline Run (Wood) now has six**, on three levels:
+**Timberline Run (Wood) has five:** four off the main line and one a level further down. That's fewer than v21's six, but each is much deeper and longer. A deep plunge needs room to dive, weave and climb back, and these five use the course's long straights.
 
-| Pit | Where | In | Lower route | Its length | Cost of falling (40-90 m/s) |
-|---|---|---|---|---|---|
-| The Root Cellar | the launch plunge | pipe | under the plunge | 345 m | about 2 s |
-| The Hollow Log | after the spiral | open gutter | under the fork kicker and hills | 350 m | about 2 s |
-| The Foxhole | the fork straight | open gutter | under the straight and the whole Burrow | 760 m | about 7 s |
-| The Underburrow | in the Foxhole | open gutter | a third level, under the Foxhole | 330 m | about 2 s more |
-| The Millrace | the mouth of the sawmill pipe | pipe | under the mill sweeps | 345 m | about 2.5 s |
-| The Sawpit | the log run | open gutter | under the vert wall and the turn | 345 m | about 1.5 s |
+| Sinkhole | Where | Hole | Black-hole tube | Its length | Depth | Cost of falling (55-70 m/s) |
+|---|---|---|---|---|---|---|
+| The Root Cellar | the launch plunge (in the pipe) | 55 m | under the launch pipe, the first drop and the first hill | about 590 m | 45 m | about 2.5-5 s |
+| The Mineshaft | inside the spiral tube | 55 m | weaves out under the spiral, merges back at its end | about 705 m | 45 m | about 4.5-5 s |
+| The Foxhole | the fork straight | 55 m | under the whole Burrow and the mill sweeps | about 1,090 m | 45 m | about 7 s |
+| The Underburrow | in the Foxhole | 55 m | a third level, under the Foxhole | about 470 m | 28 m more | about 2 s more |
+| The Sawpit | the log run | 55 m | under the vert wall and the funnel spiral, merging at its end | about 875 m | 45 m | about 4.5 s |
 
-**How a pit works** (`PitSpec` and `PIT` in `src/track/track.ts`; a course lists them in `pits`).
-- **The break.** The gutter stops for 45 m in a pipe, 35 m in the open, and carries on beyond it a little higher (2.5 m in a pipe, 1.4 m in the open). The far side is a smooth hump that comes back down over the next 100 m, so the rest of the course doesn't move. A hot orange edge marks where it breaks off and a cyan one the far side you're jumping for.
-- **Jump** in about the last 20-35 m (the last third of a second) and you sail across. That works at every speed from 40 to 90 m/s. Jump too early and you land before the break; jump again. Over an open pit, and in the 40 m before it, the lid stands 1.5 m higher, so a jump gets its full arc. Over a break in a pipe, the lid is the pipe's own top.
-- **Miss it** and you drop 11 m into the **lower route**, which runs straight under the gutter above, banked with it, so the two never touch. It's an open gutter while it's underneath (a pipe's top would reach up into the floor above). Near its end it swings out to the side, closes into a pipe as it climbs back to the same level, and comes back in from the side. Because it's built from the course above it, it always closes exactly. The swing and climb are always set on a straight, level stretch.
-- **A slow current.** A lower level runs at 48 m/s at most (a third level 38). Pushes, the booster and drive don't carry you past it, and turbo and FLOW lift it only a little. It opens up toward the merge, so you roll back up into the race.
-- **Never lost.** A ball falling into a gutter below is going somewhere, so the recall beam leaves it alone. The lid lets it in from above. A lower route has no orbs where you land.
-- **A pit on a lower route** drops you one more level: the Foxhole has the Underburrow.
-- **AUTO always jumps them.** It never takes a pit as a "skim", because the far side is higher.
+**How a sinkhole works** (`PitSpec`, `PIT` and `followPath` in `src/track/track.ts`; a course lists them in `pits`):
+- **You see it coming.** Violet rings mark the rim, and an orange line runs round the hole's inner edge. A glowing floor ribbon dips into it, and chevrons on the floor sit 42, 30 and 18 m before it. Rings of light run down the throat, so from above you can see how far it goes.
+- **A sag, then a plunge.** The lower tube starts exactly on the gutter's floor and peels away downward. First the floor sags 12 m over 70 m (you feel it start to suck you in). Then the tube dives the rest of the way and is 45 m down by 170 m. Where its hollow cuts the floor above, that's the hole: about 55 m long and as wide as the tube (6 m).
+- **Three ways past.** Jump in the last 5-20 m and you sail over. In an open gutter the floor and walls beside the hole are left standing, so you can **ride the wall round it**. In a pipe you roll round the pipe's walls. Otherwise you roll in.
+- **A different course down there.** The lower tube is a narrower pipe all the way with its own look: violet and cyan glowing walls (magenta a level further down), and rings flashing past in the dive. Deep down it levels out from the banking above and weaves its own line from side to side. Then it climbs (a gentle rise, six times longer than it is deep), swings 24 m out to the side, and comes back in from the side over the last 120 m. For the last 80 m it shares one hollow with the gutter it rejoins.
+- **A slow current.** A first lower level runs at 55 m/s at most (a second at 45). Pushes, the booster and drive don't carry you past it, and turbo and FLOW lift it only a little. It opens up toward the merge, so you roll back up into the race.
+- **Never lost.** A ball falling into a sinkhole is going somewhere, so the recall beam leaves it alone. A lower route has no orbs in the dive, and its own orb line after that.
+- **A sinkhole on a lower route** drops you one more level: the Foxhole has the Underburrow.
+- **AUTO always jumps them.**
+- **The merge is watertight (v22).** Where the narrower lower pipe merges back into a pipe, the shared hollow is the sweep of the one pipe's shape into the other's. The tube-split hull assumed both pipes were the same shape, and it dipped under the narrower one's floor, so a fast ball fell through at the Mineshaft's merge. The shared hollow also has a skin of its own wherever it runs outside both pipes, such as the roof from crown to crown.
+
+**Left/right splits stay, occasionally.** Wood keeps its High Road and Ridge Route, and the other eleven worlds keep their splits for now.
 
 **Checked by:**
-- `tools/pit-lab.test.ts`: every pit, at 40-90 m/s, no jump and jumps from 5-35 m out. Where does the ball end up, is it ever lost, and what does falling cost?
+- `tools/pit-lab.test.ts`: every sinkhole at 40-90 m/s. It tries no jump, jumps from 5, 20 and 40 m out, and riding the left or right wall. Where does the ball end up, is it ever lost, and what does falling cost?
 - `tools/pit-geo.test.ts`: clearance between each lower route and the gutter above it, the bank where it swings out, and its steepest slope.
-- `tools/auto-pits.test.ts`: AUTO at every pace. Which gutters did it ride?
-- `tests/courses.test.ts`, for every pit on Wood: jump it and you stay on; miss it and you drop down, come back in and lose time; never a lost ball. Lower routes keep clear of the gutter above on every world.
+- `tools/auto-pits.test.ts`: AUTO at every pace. Which gutters did it ride, and where was it ever lost?
+- `tools/course-map.test.ts`: a course's main line every 10 m (bank, pitch, pipe, loop), with the spots where a sinkhole fits and the stretches where a lower route can merge back.
+- `tests/courses.test.ts`, for every sinkhole on Wood:
+  - Jump it and you stay on. In an open gutter, ride the wall round it and you stay on.
+  - Roll in and you go more than 20 m down, come back in and lose time.
+  - It's never a lost ball.
+  - Every lower route closes exactly and keeps clear of the gutter above.
+  - Every merge into a pipe is watertight.
 
 **Racing.** With the gutter 19 m wide, several balls fit side by side. Falling a level is how you lose a race and jumping clean is how you win it.
 
-**Also in this round:**
-- **High walls before pipes.** Every raised wall is back to standard height 35 m before any pipe or covered tunnel, on every world. A ball still flung up above the rim within 110 m of one is pulled firmly down and in, so it goes in through the mouth and never lands on top of the pipe.
-- **Never stuck.** A ball that makes no progress for three seconds is beamed back, for example one perched on the outside of a pipe.
-
 **Next:**
-1. **The other eleven worlds.** Replace their left/right pipe splits with pits, and add pits on their straights.
+1. **The other eleven worlds.** Add sinkholes on their straights, and keep a split here and there.
 2. **A way back up.** A kicker or a lift from a lower level into the one above.
-3. **Pitfalls on the alternate routes** (the Ridge Route).
+3. **Sinkholes on the alternate routes** (the Ridge Route).
 
 ## The orbs (`src/game/orbs.ts`)
 
@@ -123,7 +130,7 @@ Faster than the line's own pace is harder. That's the speed-against-orbs tension
 Three stars per course, kept separately for each ball, adding up across runs:
 1. **Finish.**
 2. **Orbs:** catch at least 90% of the orbs on your route.
-3. **Time:** beat the course's target time. That's AUTO at middle pace plus 10%, rounded up to 5 s: 70 s (Polished Stone) to 120 s (Wood, with its pits).
+3. **Time:** beat the course's target time. That's AUTO at middle pace plus 10%, rounded up to 5 s: 70 s (Polished Stone) to 115 s (Wood).
 
 Auto Ball runs never earn stars (as with best times). The results screen shows the stars, points (best per course and ball), orbs caught and best streak. The menu shows your stars on every world for the ball you've picked.
 

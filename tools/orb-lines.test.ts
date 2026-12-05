@@ -51,7 +51,7 @@ function rideGutter(course: Course, materialId: string, k: number): Rec {
     const j0 = X.findIndex((v) => Number.isNaN(v));
     if (j0 < 0) break;
     let s0 = j0 * LINE_STEP;
-    const bad = (s: number) => tr.isGap(s) || tr.isGap(s + 10) || tr.isSteepOrInverted(s) || tr.tubeAt(s) > 0.05 || junc.some(([a, b]) => s > a - 5 && s < b + 5);
+    const bad = (s: number) => tr.isGap(s) || tr.isGap(s + 10) || tr.isSteepOrInverted(s) || (tr.tubeAt(s) > 0.05 && !tr.layout.follow) || junc.some(([a, b]) => s > a - 5 && s < b + 5);
     while (s0 < tr.length - 60 && bad(s0)) s0 += LINE_STEP;
     if (s0 >= tr.length - 60) { for (let j = j0; j < m; j++) skip(j); break; }
     for (let j = j0; j < Math.floor(s0 / LINE_STEP); j++) skip(j);
@@ -108,10 +108,12 @@ it('record the orb lines', () => {
     if (ONLY && !ONLY.includes(c.id)) continue;
     const course = new Course(c.layout());
     const mainId = course.main.layout.id;
+    // (a gutter that's gone from the course takes its line with it)
+    for (const key of Object.keys(out)) if (key.startsWith(`${mainId}/`)) delete out[key];
     course.all.forEach((tr, k) => {
       const ex: [number, number][] = course.junctions.flatMap((j) => (j.a === k ? [j.aS] : j.b === k ? [j.bS] : []));
       const m = Math.floor(tr.length / LINE_STEP) + 1;
-      // 1. NATURAL: hands off everywhere
+      // 1. NATURAL: hands off everywhere (a pitfall's lower route is a pipe all the way: ridden from its sinkhole down)
       course.all.forEach((t) => { if (t.orbs) t.orbs.free.fill(1); });
       const nat = rideGutter(course, c.materialId, k);
       // 2. COMPOSE: lanes where the ball stayed on the floor, the natural ride where a turn carried it
