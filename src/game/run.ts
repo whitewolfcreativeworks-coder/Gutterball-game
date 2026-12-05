@@ -277,7 +277,8 @@ export class Run {
     const g = this.lastGood;
     const tr = this.course.all[g.track] ?? this.track;
     // somewhere the beam can set you down from above: open gutter, no gap, no loop or roof
-    const ok = (s: number) => !tr.isGap(s) && !tr.isGap(s + 8) && !tr.isSteepOrInverted(s) && tr.tubeAt(s) < 0.05 && !tr.isTunnel(s) && !tr.isTunnel(s + 6);
+    // ((v23) a colony tube is a pipe all the way: there the beam sets you back on its floor)
+    const ok = (s: number) => !tr.isGap(s) && !tr.isGap(s + 8) && !tr.isSteepOrInverted(s) && (tr.tubeAt(s) < 0.05 || !!tr.layout.guide) && !tr.isTunnel(s) && !tr.isTunnel(s + 6);
     let s = Math.max(4, Math.min(tr.length - 70, g.s + RECALL.ahead)), guard = 0;
     while (guard++ < 120 && s < tr.length - 70 && !ok(s)) s += 5;
     if (!ok(s)) { s = Math.max(4, g.s); guard = 0; while (guard++ < 120 && s > 4 && !ok(s)) s -= 5; }

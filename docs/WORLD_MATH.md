@@ -59,7 +59,7 @@
 - **Math:** p ← |p| / (p·p) − c, with orbit traps. Folding plus inversion gives swirling nested cells.
 - **Walls:** organic filaments in warm amber and orange. Built: two parallax layers, hue cycling, warp rings.
 - **Course geometry:** gentle meanders with mirrored S-pairs, plus classic coaster vocabulary: drops, camelbacks, banks, corkscrew, loop.
-- **Signature:** five sinkholes into black-hole tubes on three levels (the Root Cellar in the launch plunge, the Mineshaft in the spiral, the Foxhole with the Underburrow beneath it, the Sawpit), The Burrow, the bridge roof, the spiral tube.
+- **Signature:** the colony: three levels of tubes under the course (the Root Tunnels, the Warrens, the Deep), 15 sinkholes and 6 risers; The Burrow, the bridge roof, the spiral tube.
 - **Role:** the introduction and the reference for everything else.
 
 ## 2 · CONCRETE — Menger sponge / Sierpinski carpet

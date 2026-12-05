@@ -51,7 +51,7 @@ function rideGutter(course: Course, materialId: string, k: number): Rec {
     const j0 = X.findIndex((v) => Number.isNaN(v));
     if (j0 < 0) break;
     let s0 = j0 * LINE_STEP;
-    const bad = (s: number) => tr.isGap(s) || tr.isGap(s + 10) || tr.isSteepOrInverted(s) || (tr.tubeAt(s) > 0.05 && !tr.layout.follow) || junc.some(([a, b]) => s > a - 5 && s < b + 5);
+    const bad = (s: number) => tr.isGap(s) || tr.isGap(s + 10) || tr.isSteepOrInverted(s) || (tr.tubeAt(s) > 0.05 && !tr.layout.follow && !tr.layout.guide) || junc.some(([a, b]) => s > a - 5 && s < b + 5);
     while (s0 < tr.length - 60 && bad(s0)) s0 += LINE_STEP;
     if (s0 >= tr.length - 60) { for (let j = j0; j < m; j++) skip(j); break; }
     for (let j = j0; j < Math.floor(s0 / LINE_STEP); j++) skip(j);
@@ -61,7 +61,7 @@ function rideGutter(course: Course, materialId: string, k: number): Rec {
     const b = run.ball;
     if (k === 0 && s0 < 10) b.v.addScaledVector(b.proj.T, 20);
     else b.placeAt(Math.max(2, s0), 55, 0, k);
-    const pp = new ProPilot(); pp.pace = PACE; pp.reference = true;
+    const pp = new ProPilot(); pp.pace = PACE; pp.reference = true; pp.takeRisers = false;
     let prevS = NaN, prevX = 0, prevY = 0, awayT = 0, progressed = false;
     for (let f = 0; f < 120 * 300 && run.phase !== 'finished'; f++) {
       const falls = run.falls;

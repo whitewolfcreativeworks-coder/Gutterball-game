@@ -72,7 +72,8 @@ describe('ghost runs', () => {
       maxOff = Math.max(maxOff, Math.abs(b.proj.x));
       expect(b.p.distanceTo(p)).toBeLessThan(1e-6);
     }
-    expect(b.proj.s).toBeGreaterThan(300);
+    // (in main-course metres: the run may have dropped into the colony under it)
+    expect(b.track.tAtS(b.proj.s)).toBeGreaterThan(300);
     expect(maxOff).toBeLessThan(40);
   });
 });

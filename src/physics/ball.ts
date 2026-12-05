@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import type { RollingState, SensoryEvent, SensoryState } from '../core/events';
 import { BALLS, buoyancyFor, knockVsSteel, knockSharpness, type BallKind } from './balls';
 import { PIT, Track, TrackProjector, splitFill, type Junction } from '../track/track';
+import { tubeTop } from '../track/profile';
 import { halfWidth } from '../track/profile';
 import type { MaterialProfile } from './materials';
 
@@ -102,9 +103,9 @@ export const DEFAULT_TUNING: BallTuning = {
   landBounce: 0.3,
   crossWeight: 1.2,
   tiltMax: 65,
-  groundWeight: 1.4,
+  groundWeight: 1.8,
   hugWeight: 10,
-  hugReach: 1.5,
+  hugReach: 2.2,
   rollBounce: 0.35,
   jumpWeight: 0.15,
   jumpSpeed: 8.6,
@@ -127,6 +128,7 @@ export const DEFAULT_TUNING: BallTuning = {
 };
 
 const tmpA = new Vector3();
+const cP = new Vector3(), cT0 = new Vector3(), cT1 = new Vector3(), cU = new Vector3(), cR = new Vector3();
 const tmpB = new Vector3();
 const tmpC = new Vector3();
 const jTmp = new Vector3();
@@ -156,7 +158,7 @@ export class BallPhysics {
   /** Where two tracks share one hollow (tube splits / merges). */
   junctions: Junction[] = [];
   /** (v21) The pitfalls (from the Course): which gutter, where the break starts, which lower route. */
-  pits: { gutter: number; s0: number; route: number }[] = [];
+  pits: { gutter: number; s0: number; len: number; route: number }[] = [];
   /** Projection onto the main course (progress, checkpoints, finish). */
   get mainProj() { return this.projs[0]; }
   activeIndex = 0;
@@ -226,7 +228,7 @@ export class BallPhysics {
   /** What the ball is made of (balls.ts). Steel is the tuned reference: every trait is 1 for it. */
   kind: BallKind = BALLS.steel;
 
-  constructor(tracks: Track | Track[] | { all: Track[]; junctions?: Junction[]; pits?: { gutter: number; s0: number; route: number }[] }, material: MaterialProfile, tune: Partial<BallTuning> = {}) {
+  constructor(tracks: Track | Track[] | { all: Track[]; junctions?: Junction[]; pits?: { gutter: number; s0: number; len: number; route: number }[] }, material: MaterialProfile, tune: Partial<BallTuning> = {}) {
     this.tune = { ...DEFAULT_TUNING, ...tune };
     this.material = material;
     if (tracks instanceof Track) this.tracks = [tracks];
@@ -236,6 +238,51 @@ export class BallPhysics {
     this.track = this.tracks[0];
     this.proj = this.projs[0];
     this.I = 0.4 * this.tune.mass * this.tune.radius * this.tune.radius;
+    this.near = this.tracks.map(() => true);
+    // (v23) a course with a colony under it has dozens of gutters: a coarse grid of where each
+    // one runs, so the ball only measures itself against the ones near it
+    if (this.tracks.length > 6) {
+      const C = BallPhysics.NEAR_CELL, cells = new Map<number, Set<number>>();
+      this.tracks.forEach((tr, i) => {
+        for (let s = 0; s <= tr.length + 15; s += 15) {
+          const k = tr.idx(Math.min(s, tr.length)) * 3, cx = Math.floor(tr.P[k] / C), cz = Math.floor(tr.P[k + 2] / C);
+          for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+            const key = (cx + dx) * 100003 + (cz + dz);
+            (cells.get(key) ?? cells.set(key, new Set()).get(key)!).add(i);
+          }
+        }
+      });
+      this.nearCells = new Map([...cells].map(([k, v]) => [k, [...v]]));
+    }
+  }
+  /** (v23) Gutters near the ball (all of them on a small course). */
+  near: boolean[] = [];
+  private nearCells: Map<number, number[]> | null = null;
+  private static readonly NEAR_CELL = 60;
+  private static readonly NONE: number[] = [];
+  private nearMark: boolean[] = [];
+  /** Mark which gutters are near the ball now; a gutter coming near is found afresh (its projector may be far behind). */
+  private updateNear() {
+    if (!this.nearCells) return;
+    const C = BallPhysics.NEAR_CELL, list = this.nearCells.get(Math.floor(this.p.x / C) * 100003 + Math.floor(this.p.z / C)) ?? BallPhysics.NONE;
+    const m = this.nearMark;
+    for (let i = 0; i < this.tracks.length; i++) m[i] = false;
+    for (const i of list) m[i] = true;
+    m[this.activeIndex] = true;
+    for (let i = 0; i < this.tracks.length; i++) {
+      if (m[i] === this.near[i]) continue;
+      this.near[i] = m[i];
+      if (m[i]) this.projs[i].relocate(this.p.x, this.p.y, this.p.z);
+      else this.projs[i].along = 1e9; // (far away: nothing reads it as close)
+    }
+    // the main course and its colony all run on the main course's metres: deep down a tube, aim
+    // the others at the same metres (a projector left behind would lock onto a loop overhead)
+    const at = this.track, t = at.layout.guide || this.activeIndex === 0 ? at.tAtS(this.proj.s) : NaN;
+    if (Number.isFinite(t)) for (let i = 0; i < this.tracks.length; i++) {
+      if (i === this.activeIndex || !this.near[i]) continue;
+      const tr = this.tracks[i], g = tr.layout.guide;
+      if (i === 0 || (g && t >= g.t0 && t <= g.t1)) this.projs[i].hint = Math.round(tr.sAtT(t) / tr.ds);
+    }
   }
 
   /**
@@ -244,7 +291,7 @@ export class BallPhysics {
    * boosts are used up. The caller restores the obstacle clock afterwards.
    */
   predict = false;
-  private static readonly NO_COPY = new Set(['tracks', 'projs', 'proj', 'track', 'tune', 'material', 'I', 'events', 'junctions', 'predict']);
+  private static readonly NO_COPY = new Set(['tracks', 'projs', 'proj', 'track', 'tune', 'material', 'I', 'events', 'junctions', 'predict', 'nearCells', 'nearMark']);
   /** Become an exact copy of another ball on the same course (for look-ahead). */
   copyStateFrom(o: BallPhysics) {
     const self = this as unknown as Record<string, unknown>, src = o as unknown as Record<string, unknown>;
@@ -277,6 +324,8 @@ export class BallPhysics {
     this.proj.reset(s);
     this.proj.project(this.p.x, this.p.y, this.p.z);
     for (let i = 0; i < this.projs.length; i++) { if (i === this.activeIndex) continue; this.projs[i].relocate(this.p.x, this.p.y, this.p.z); this.projs[i].project(this.p.x, this.p.y, this.p.z); }
+    this.near = this.tracks.map(() => true);
+    this.updateNear();
     this.contact = true;
     this.airborne = false;
     this.sinceContact = 0;
@@ -444,18 +493,23 @@ export class BallPhysics {
       else acc.addScaledVector(WORLD_UP, tu.gravity * 0.8 * Math.min(1, this.floatTime / 0.15 + 0.2));
     }
     if (!this.netLift && !this.magnetActive && this.floatTime <= 0 && this.sinceContact > tu.coyoteTime && tu.airWeight > 0) {
-      const inPipe = this.track.tubeAt(pr.s) > 0.5;
+      // (v23, founder: "the ball just leaves the ground too easily ... it needs more weight ...
+      // a very smooth, fun, fast ride": in a pipe too, wherever its floor faces up; a colony
+      // tube's own pull (colonyHold) does it there)
+      const piped = this.track.tubeAt(pr.s) > 0.5;
+      // (in a pipe: back onto the surface it came off (floor or wall), never up onto a roof)
+      const skip = piped && (!!this.track.layout.guide || this.n.y < 0.2);
       // (a designed gap jump keeps the flight it was built for)
       let nearGap = false;
       for (let d = -30; d <= 30 && !nearGap; d += 6) if (this.track.isGap(pr.s + d)) nearGap = true;
-      if (!inPipe && !nearGap && pr.U.y > 0.25) {
+      if (!skip && !nearGap && pr.U.y > 0.25) {
         // a pop off a bump comes straight back down; your own jump eases in and
         // stays light, so a long jump still carries to the far side
         const ramp = this.ownFlight ? tu.jumpWeight * Math.min(1, (this.sinceContact - tu.coyoteTime) / 0.18) : 1;
         // heavier still the higher it gets above the floor: it never hangs up there
         const k = tu.airWeight * this.kind.heft * (0.45 + Math.max(0, Math.min(1, (sp - 18) / 45))) * (1 + 0.35 * Math.max(0, Math.min(4, pr.y - 1.5)));
         // toward the floor of the gutter below (on a banked track that's not quite straight down)
-        acc.addScaledVector(pr.U, -tu.gravity * k * ramp);
+        acc.addScaledVector(piped ? this.n : pr.U, -tu.gravity * k * ramp);
       }
     }
 
@@ -468,7 +522,9 @@ export class BallPhysics {
     // instead of skipping off it. Higher than that it's in the air (WEIGHT above).
     if (tu.groundWeight > 0 && !this.netLift && !this.magnetActive && this.sinceContact < 0.5 && !(this.ownFlight && this.sinceContact >= 0.03)) {
       const nU = this.n.dot(pr.U);
-      if (nU > 0 && this.track.tubeAt(pr.s) <= 0.5) {
+      // ((v23) in a pipe too, on its floor: not up its walls or over its roof, where you ride it)
+      const piped = this.track.tubeAt(pr.s) > 0.5;
+      if (nU > (piped ? 0.75 : 0) && (!piped || pr.U.y > 0.25)) {
         let nearGap = false;
         for (let d = 0; d <= 36 && !nearGap; d += 6) if (this.track.isGap(pr.s + d)) nearGap = true;
         if (!nearGap) {
@@ -510,6 +566,7 @@ export class BallPhysics {
       }
     }
     this.extraLoad += (Math.max(0, extraIn) - this.extraLoad) * Math.min(1, dt * 30);
+    this.colonyHold(acc);
 
     // Medium: water (buoyancy, drag toward flow)
     this.updateMedium(acc, dt);
@@ -955,6 +1012,7 @@ export class BallPhysics {
     if (this.tracks.length === 1) return 0;
     let best = this.activeIndex, bestY = Infinity;
     for (let i = 0; i < this.tracks.length; i++) {
+      if (!this.near[i]) continue;
       const pr = this.projs[i], tr = this.tracks[i];
       if (i !== this.activeIndex) pr.project(this.p.x, this.p.y, this.p.z);
       if (Math.abs(pr.along) > 3 || tr.isGap(pr.s)) continue;
@@ -976,6 +1034,50 @@ export class BallPhysics {
     if (!c) return Infinity;
     const k = Math.max(0, Math.min(1, (this.track.length - this.proj.s - PIT.junction - 20) / 60));
     return k <= 0 ? Infinity : (c * (1 + 0.2 * (this.turboMul() - 1))) / k;
+  }
+
+  /**
+   * (v23) THE PULL OF THE COLONY. Founder: "when you roll down into these tubes ... the
+   * ball needs extra weight because it doesn't stick to the track when it's going down ...
+   * we gotta think about how the ball can go down but stay smooth on the track." A ball
+   * rolling into a sinkhole at speed would fly straight out over the plunge, so a colony
+   * tube holds you to its floor: wherever its floor curves away under you (over the lip
+   * of a sinkhole, the top of a climb) it pulls you down exactly as hard as you'd lift
+   * off, plus a little, so you roll down the tube on the floor. Never on a jump (moving
+   * away from the floor), never up the walls, and never more than it takes.
+   */
+  private colonyHold(acc: Vector3) {
+    let tr = this.track, pr = this.proj;
+    // (in the air, the tube may bring you down: anywhere along it but a sinkhole of its own, and
+    // over this gutter's sinkhole only once you've dropped below its floor, into the hole)
+    let mayPull = !!tr.layout.guide && !tr.inPitZone(pr.s);
+    if (tr.pitsAt.length && tr.holeAt(pr.s) && Math.abs(pr.x) < 6.5) {
+      // over a sinkhole in this gutter: the tube below already has you
+      mayPull = pr.y < this.tune.radius - 0.3;
+      const p = this.pits.find((q) => q.gutter === this.activeIndex && pr.s >= q.s0 - 1 && pr.s <= q.s0 + q.len + 1);
+      if (!p) return;
+      tr = this.tracks[p.route]; pr = this.projs[p.route];
+      pr.project(this.p.x, this.p.y, this.p.z);
+      if (Math.abs(pr.along) > 3) return;
+    } else if (!tr.layout.guide) return;
+    else if (tr.colonyUpper && pr.s < tr.holeLen + 10) {
+      // in its own sinkhole's mouth (the ball may already count as in the tube while it's still
+      // flying over the hole): only once it has dropped below the floor above
+      const ui = this.tracks.indexOf(tr.colonyUpper), pu = this.projs[ui];
+      if (ui >= 0) { pu.project(this.p.x, this.p.y, this.p.z); if (Math.abs(pu.along) < 3 && pu.y > this.tune.radius - 0.3) mayPull = false; }
+    }
+    // (over or coming up to a sinkhole it keeps a rolling ball rolling, but never reaches up
+    // for one in the air: that's a jump. Anywhere else down in a tube, a ball floating off
+    // the floor is brought gently back down onto it.)
+    const prof = tr.profile, r = this.tune.radius, g = this.tune.gravity;
+    const floating = pr.y - r > 0.45;
+    if (Math.abs(pr.x) > prof.a + (floating ? 2.5 : 1)) return;
+    if (floating ? !mayPull || pr.y > tubeTop(prof) : this.v.dot(pr.U) > 2.5) return;
+    tr.frameAtS(pr.s - 1.5, cP, cT0, cU, cR); tr.frameAtS(pr.s + 1.5, cP, cT1, cU, cR);
+    const kap = -(cT1.sub(cT0).dot(pr.U)) / 3;        // curving away below you (1/m)
+    const vT = this.v.dot(pr.T);
+    const pull = Math.min(12 * g, Math.max(0, vT * vT * kap - g * pr.U.y) + (floating ? 3 * g : 0.3 * g));
+    if (pull > 0) acc.addScaledVector(pr.U, -pull);
   }
 
   /** How much a push can still add here (1, or less up against a lower route's slow current). */
@@ -1004,8 +1106,10 @@ export class BallPhysics {
       const d = p.s0 - this.proj.s;
       if (d > 0 && d < 80 && Math.abs(this.projs[p.route].along) > 3) this.projs[p.route].reset(0);
     }
+    this.updateNear();
     let best = this.activeIndex, bestD = Infinity;
     for (let i = 0; i < this.tracks.length; i++) {
+      if (!this.near[i]) continue;
       const pr = this.projs[i];
       pr.project(x, y, z);
       // a branch far away (or beyond its ends) can't be the one we're on
@@ -1394,7 +1498,7 @@ export class BallPhysics {
         if (t2.tubeAt(p2.s) < 0.5) { const [a2, b2] = t2.wallsAt(p2.s); if (p2.y > Math.max(a2, b2) + this.tune.radius + 0.5) continue; }
         // a pitfall's lower route runs close beside and below the gutter above it: you only
         // ever go between them by falling through the break, or where they merge
-        if ((t2.layout.follow || tr.layout.follow) && !this.inJunction(this.activeIndex, pr.s, i)) continue;
+        if ((t2.layout.follow || tr.layout.follow || t2.layout.guide || tr.layout.guide) && !this.inJunction(this.activeIndex, pr.s, i)) continue;
         return;
       }
     }

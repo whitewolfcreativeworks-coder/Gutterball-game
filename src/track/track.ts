@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import { DEFAULT_PROFILE, GutterProfile, shellSDF, channelDepth, tubeTop } from './profile';
 import { layOrbs, type OrbTrail } from '../game/orbs';
 import { recordedLine } from '../game/orbLines';
+import { Colony, COLONY, type ColonySpec, type GuidePath } from './colony';
 
 /**
  * Game-wide switches. (v20, founder 2026-12-04: "get rid of the obstacles for
@@ -125,6 +126,11 @@ export interface CourseLayout {
   speedCap?: number;
   /** (v21) A lower route built by following another gutter's path (made by the Course from a PitSpec). */
   follow?: FollowSpec;
+  /** (v23) The levels of tubes under this course, its sinkholes and risers (see track/colony.ts). */
+  colony?: ColonySpec;
+  /** (v23) A colony tube: a level, a chute or a riser (made by the Course from its ColonySpec), and the main course it lies under. */
+  guide?: GuidePath;
+  guideMain?: Track;
 }
 
 /**
@@ -347,13 +353,16 @@ export class Track {
   readonly pitsAt: { s0: number; len: number }[] = [];
   /** (v21) A lower route: how long the hole is at its top, where it peels away from the floor above. */
   holeLen = 0;
+  /** (v23) A colony chute or level: the gutter above it, whose floor its sinkhole opens in. */
+  colonyUpper?: Track;
 
   constructor(layout: CourseLayout) {
     this.layout = { ...layout, segments: applyFlowLimits(layout.segments) };
     layout = this.layout;
     this.profile = layout.profile ?? DEFAULT_PROFILE;
     const fp = layout.follow ? followPath(layout.follow) : null;
-    const total = fp ? fp.cum[fp.cum.length - 1] : layout.segments.reduce((a, s) => a + s.len, 0);
+    const gp = layout.guide;
+    const total = gp ? gp.cum[gp.cum.length - 1] : fp ? fp.cum[fp.cum.length - 1] : layout.segments.reduce((a, s) => a + s.len, 0);
     this.n = Math.floor(total / this.ds) + 1;
     this.length = (this.n - 1) * this.ds;
     this.P = new Float64Array(this.n * 3);
@@ -370,7 +379,7 @@ export class Track {
     this.lift = new Float32Array(this.n);
     this.wallXL = new Float32Array(this.n); this.wallXR = new Float32Array(this.n);
     this.widen = new Float32Array(this.n).fill(1);
-    if (fp && layout.follow) this.buildFollow(layout.follow, fp); else this.build();
+    if (gp) this.buildGuide(gp); else if (fp && layout.follow) this.buildFollow(layout.follow, fp); else this.build();
     {
       // the walls curl closed gradually: box filter (+-12 m), then ease
       const src = this.tubeK.slice();
@@ -610,7 +619,7 @@ export class Track {
     // sized for thumb-push speeds (~245 km/h): the line a fast ball takes round each bend
     // (a pitfall's lower route: sized for its own slow current, and kept low, so its
     // walls never reach up beside the gutter above)
-    const low = !!this.layout.follow;
+    const low = !!this.layout.follow || !!this.layout.guide;
     const n = this.n, ds = this.ds, v = low ? this.layout.speedCap ?? 48 : 68, g = 9.81, maxExtra = low ? 2.5 : 12;
     const extraL = new Float32Array(n), extraR = new Float32Array(n);
     for (let i = 2; i < n - 2; i++) {
@@ -834,6 +843,67 @@ export class Track {
    * away from the floor above (the sinkhole), plunges, weaves its own line deep
    * down, rises back, swings out and comes in from the side to merge exactly.
    */
+  /** (v23) A colony tube from its sampled path: frames squared off its up vectors, a pipe (or opening as the gutter it merges into does). */
+  private buildGuide(g: GuidePath) {
+    const ds = this.ds, { pts, ups, parS, cum } = g;
+    const main = this.layout.guideMain!;
+    let k = 0;
+    const tmp = new Vector3(), uu = new Vector3(), tt = new Vector3(), rr = new Vector3();
+    let yawPrev = NaN;
+    for (let i = 0; i < this.n; i++) {
+      const s = Math.min(i * ds, cum[cum.length - 1]);
+      while (k < cum.length - 2 && cum[k + 1] < s) k++;
+      const a = (s - cum[k]) / Math.max(1e-9, cum[k + 1] - cum[k]);
+      tmp.copy(pts[k]).lerp(pts[k + 1], a);
+      const t = parS[k] + (parS[k + 1] - parS[k]) * a;
+      const k0 = Math.max(0, k - 3), k1 = Math.min(pts.length - 1, k + 4);
+      tt.copy(pts[k1]).sub(pts[k0]).normalize();
+      uu.copy(ups[k]).lerp(ups[k + 1], a);
+      uu.addScaledVector(tt, -uu.dot(tt)).normalize();
+      rr.copy(tt).cross(uu).normalize();
+      this.P[i * 3] = tmp.x; this.P[i * 3 + 1] = tmp.y; this.P[i * 3 + 2] = tmp.z;
+      this.T[i * 3] = tt.x; this.T[i * 3 + 1] = tt.y; this.T[i * 3 + 2] = tt.z;
+      this.U[i * 3] = uu.x; this.U[i * 3 + 1] = uu.y; this.U[i * 3 + 2] = uu.z;
+      this.R[i * 3] = rr.x; this.R[i * 3 + 1] = rr.y; this.R[i * 3 + 2] = rr.z;
+      let yawD = Math.atan2(-tt.x, -tt.z) * 180 / Math.PI;
+      if (Number.isFinite(yawPrev)) { while (yawD - yawPrev > 180) yawD -= 360; while (yawD - yawPrev < -180) yawD += 360; }
+      yawPrev = yawD;
+      this.angles[i * 3] = yawD; this.angles[i * 3 + 1] = Math.asin(Math.max(-1, Math.min(1, tt.y))) * 180 / Math.PI;
+      this.angles[i * 3 + 2] = g.bank[k] + (g.bank[k + 1] - g.bank[k]) * a;
+      this.tubeK[i] = a < 0.5 ? g.tube[k] : g.tube[k + 1];
+      this.warpCap[i] = this.layout.speedCap ?? 0;
+      const pi = main.idx(t);
+      this.fxMode[i * 3] = main.fxMode[pi * 3]; this.fxMode[i * 3 + 1] = main.fxMode[pi * 3 + 1]; this.fxMode[i * 3 + 2] = main.fxMode[pi * 3 + 2];
+    }
+    this.holeLen = g.kind === 'riser' ? 0 : this.sAtT(g.holeT);
+    this.segmentStarts.push({ s: 0, label: 'start' });
+  }
+
+  /** (v23) A colony tube's own metres where it is at main-course metres t (clamped to its ends). */
+  sAtT(t: number) {
+    const g = this.layout.guide;
+    if (!g) return t;
+    const { parS, cum } = g;
+    if (t <= parS[0]) return 0;
+    if (t >= parS[parS.length - 1]) return Math.min(this.length, cum[cum.length - 1]);
+    let lo = 0, hi = parS.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (parS[m] <= t) lo = m; else hi = m; }
+    const u = (t - parS[lo]) / Math.max(1e-9, parS[hi] - parS[lo]);
+    return Math.min(this.length, cum[lo] + (cum[hi] - cum[lo]) * u);
+  }
+  /** (v23) Main-course metres at this gutter's own metres s (the main course: s itself). */
+  tAtS(s: number) {
+    const g = this.layout.guide;
+    if (!g) return s;
+    const { parS, cum } = g;
+    if (s <= 0) return parS[0];
+    if (s >= cum[cum.length - 1]) return parS[parS.length - 1];
+    let lo = 0, hi = cum.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+    const u = (s - cum[lo]) / Math.max(1e-9, cum[hi] - cum[lo]);
+    return parS[lo] + (parS[hi] - parS[lo]) * u;
+  }
+
   private buildFollow(f: FollowSpec, fp: FollowPath) {
     const par = f.parent, ds = this.ds, L = f.span, mg = PIT.merge;
     const { pts, ups, parS, cum } = fp;
@@ -1113,7 +1183,7 @@ const sfQ = new Vector3(), sfQT = new Vector3(), sfQU = new Vector3(), sfQR = ne
 export function splitFill(A: Track, sA: number, B: Track, sB: number, x: number, y: number): { d: number; gx: number; gy: number; hs: number; bx: number; by: number } | null {
   if (A.tubeAt(sA) < 0.5 || B.tubeAt(sB) < 0.5) return null;
   // (not where a pitfall's lower route peels away under the floor: that's a hole, not a fork)
-  if ((B.layout.follow?.parent === A && sB < B.holeLen + 12) || (A.layout.follow?.parent === B && sA < A.holeLen + 12)) return null;
+  if ((B.holeLen > 0 && sB < B.holeLen + 12) || (A.holeLen > 0 && sA < A.holeLen + 12)) return null;
   const pa = A.profileAt(sA), pb = B.profileAt(sB);
   const H = pa.H, W = pa.a + pa.rc;
   A.frameAtS(sA, sfP, sfT, sfU, sfR);
@@ -1199,6 +1269,70 @@ export class Course {
   readonly startS: number[] = [0];
   /** (v21) Every pitfall: the gutter it's on, where the break starts and how long it is, the lower route it drops you to (indices into `all`), its level (1 = off the main line). */
   readonly pits: { gutter: number; s0: number; len: number; route: number; level: number; mergeS: number }[] = [];
+  /** (v23) The colony under the course: its levels (index of each level's gutter; 0 = the main course), sinkholes and risers. */
+  colony: Colony | null = null;
+  readonly levelIndex: number[] = [0];
+  /** Each sinkhole: the gutter it's in and its hole (own metres), the tube you drop into, the level below, and where that tube joins it (its own metres; a level's entry: 0). */
+  readonly sinks: { id: string; name: string; gutter: number; s0: number; len: number; route: number; lower: number; level: number; t0: number; mergeS: number; entry: boolean }[] = [];
+  /** Each riser: the level it leaves and where (own metres), the tube, the level above and where it merges in (own metres). */
+  readonly risers: { id: string; name: string; from: number; s0: number; route: number; to: number; level: number; t0: number; mergeS: number; side: 1 | -1 }[] = [];
+
+  private buildColony(spec: ColonySpec) {
+    const main = this.main, col = new Colony(main, spec, [main, ...this.branches]);
+    this.colony = col;
+    const mk = (g: GuidePath) => new Track({
+      id: g.id, name: g.name, segments: [], obstacles: [], hints: [], openStart: true, openEnd: g.kind !== 'level', finishLine: g.kind === 'level',
+      checkpointEvery: 1e9, profile: COLONY.profile, speedCap: g.cap, guide: g, guideMain: main,
+    });
+    const add = (tr: Track, t0: number) => { this.branches.push(tr); this.startS.push(t0); return this.branches.length; };
+    // the levels, top to bottom (each one's entry is the first sinkhole into it)
+    col.levels.forEach((l) => { const tr = mk(col.levelPath(l.k)); this.levelIndex[l.k] = add(tr, l.tStart); });
+    const gi = (k: number) => this.levelIndex[k], gt = (k: number) => (k === 0 ? main : this.branches[this.levelIndex[k] - 1]);
+    const J = COLONY.junction;
+    const levelName = (k: number) => col.levels[k - 1].name;
+    for (const sk of col.sinks) {
+      const upper = gt(sk.from), ui = gi(sk.from), k = sk.from + 1;
+      let ri: number, route: Track;
+      if (sk.entry) { ri = gi(k); route = gt(k); }
+      else { route = mk(col.chutePath(sk)); ri = add(route, sk.t); }
+      const g = route.layout.guide!;
+      route.colonyUpper = upper;
+      const s0 = upper.sAtT(sk.t), len = upper.sAtT(g.holeT) - s0;
+      upper.pitsAt.push({ s0, len });
+      upper.pitsAt.sort((a, b) => a.s0 - b.s0);
+      // the sinkhole: the two share a hollow where the tube peels away under the floor
+      const hole = route.sAtT(g.holeT);
+      this.junctions.push({ a: ui, b: ri, aS: [s0 - 2, s0 + len + 6], bS: [0, hole + 8], sink: true });
+      let mergeS = 0;
+      if (!sk.entry) {
+        const lower = gt(k);
+        mergeS = lower.sAtT(g.t1);
+        this.junctions.push({ a: gi(k), b: ri, aS: [mergeS - J - 2, mergeS + 2], bS: [route.length - J, route.length] });
+        route.hints.push({ s: 25, text: `Down to ${levelName(k)}!` });
+      } else route.hints.push({ s: 25, text: `Down to ${levelName(k)}!` });
+      // the warning, a couple of seconds out (later if another hint is up then, never closer than ~45 m)
+      let hs = s0 - 150;
+      for (const h of upper.hints) if (h.s > s0 - 150 && h.s < s0) hs = Math.max(hs, Math.min(h.s + 60, s0 - 45));
+      upper.hints.push({ s: hs, text: sk.from === 0 ? 'SINKHOLE AHEAD — jump it or ride the wall round it!' : `SINKHOLE — jump it, or drop to ${levelName(k)}!` });
+      upper.hints.sort((a, b) => a.s - b.s);
+      this.sinks.push({ id: sk.id, name: sk.name, gutter: ui, s0, len, route: ri, lower: gi(k), level: k, t0: sk.t, mergeS, entry: sk.entry });
+      this.pits.push({ gutter: ui, s0, len, route: ri, level: k, mergeS: 0 });
+    }
+    for (const r of col.risers) {
+      const lower = gt(r.from), li = gi(r.from), up = r.from - 1;
+      const route = mk(col.riserPath(r)), ri = add(route, r.t);
+      const s0 = lower.sAtT(r.t);
+      // a fork: it splits off the level, then merges into the one above
+      this.junctions.push({ a: li, b: ri, aS: [s0 - 2, s0 + J], bS: [0, J] });
+      const upper = gt(up), mergeS = upper.sAtT(route.layout.guide!.t1);
+      this.junctions.push({ a: gi(up), b: ri, aS: [mergeS - J - 2, mergeS + 2], bS: [route.length - J, route.length] });
+      const where = up === 0 ? 'the main course' : levelName(up);
+      lower.hints.push({ s: s0 - 160, text: `${r.side < 0 ? '◀ Keep LEFT' : 'Keep RIGHT ▶'}: ${r.name}, back up to ${where}!` });
+      lower.hints.sort((a, b) => a.s - b.s);
+      route.hints.push({ s: 30, text: `Climbing back up to ${where}!` });
+      this.risers.push({ id: r.id, name: r.name, from: li, s0, route: ri, to: gi(up), level: up, t0: r.t, mergeS, side: r.side });
+    }
+  }
   /** Nets clear of every other gutter, then fitted above the ground (call once the world exists). */
   fitNets(groundHeight?: (x: number, z: number) => number) {
     for (const t of this.all) {
@@ -1329,6 +1463,7 @@ export class Course {
       });
     };
     addPits(0, this.main, layout.pits, 1);
+    if (layout.colony) this.buildColony(layout.colony);
     this.all = [this.main, ...this.branches];
     this.fitNets();
     // (v21) back to the designed width through every split and merge (not round a sinkhole:
@@ -1346,6 +1481,9 @@ export class Course {
       // none down the plunge into a lower route)
       for (const p of t.pitsAt) ex.push([p.s0 - 70, p.s0 + p.len + 10]);
       if (t.layout.follow) ex.push([0, PIT.dive + 40]);
+      // (v23) none down a colony chute's plunge (nor a level's own, from the sinkhole into it)
+      const g = t.layout.guide, col = this.colony;
+      if (g && g.kind !== 'riser' && col) ex.push([0, t.sAtT(col.spine.tAtTau(col.spine.tauAt(g.t0) + COLONY.dive + 40))]);
       t.orbs = layOrbs(t, ex, k + 1, 1.15, GAME.recordedOrbLines ? recordedLine(this.main.layout.id, t) : null);
     });
   }

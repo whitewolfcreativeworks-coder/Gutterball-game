@@ -180,22 +180,46 @@ export const WOOD_COURSE: CourseLayout = {
     { at: 'finale', s: 0, text: 'Final run' },
     { at: 'finish', s: 15, text: 'Finish!' },
   ],
-  // (v21) PITFALLS: sinkholes in the floor. Ride the walls round one or jump it; roll in
-  // and you plunge ~45 m into a dark tube that weaves its own line deep under the course
-  // and climbs back to merge in from the side (see PitSpec in src/track/track.ts). Each
-  // lower route swings out and comes back in where the course above is steady (no loop,
-  // no lift hill, no big change of bank), which is what decides where they can go.
-  pits: [
-    { id: 'rootCellar', name: 'The Root Cellar', at: 'plunge', s: 100, span: 570, side: -1 },
-    { id: 'mineshaft', name: 'The Mineshaft', at: 'spiral', s: 80, span: 573, side: -1, weave: 16 },
-    // the long one: the Foxhole runs deep under the fork straight, the Burrow and the
-    // sawmill, and it has a sinkhole of its own, down to a third level
-    {
-      id: 'foxhole', name: 'The Foxhole', at: 'woodFork', s: 228, span: 1055, side: 1,
-      pits: [{ id: 'underburrow', name: 'The Underburrow', at: 'catch', s: 300, span: 450, side: 1, drop: 28 }],
-    },
-    { id: 'sawpit', name: 'The Sawpit', at: 'logs', s: 55, span: 745, side: 1 },
-  ],
+  // (v23) THE COLONY: three levels of tubes under the course, each a whole course of its
+  // own down to its own finish line (see src/track/colony.ts). The main course has the
+  // most sinkholes; each level down is slower and has fewer; the bottom level has none.
+  // Risers fork off each lower level and climb back to the one above: keep to their side.
+  // Positions are main-course metres ('start' + t where nothing above names the spot).
+  colony: {
+    levels: [
+      { id: 'rootTunnels', name: 'The Root Tunnels', depth: 45, cap: 55, phase: 0 },
+      { id: 'warrens', name: 'The Warrens', depth: 90, cap: 46, phase: 120 },
+      { id: 'deep', name: 'The Deep', depth: 135, cap: 38, phase: 250 },
+    ],
+    sinks: [
+      // the main course: seven sinkholes down to the Root Tunnels
+      { id: 'rootCellar', name: 'The Root Cellar', from: 0, at: 'plunge', s: 100 },
+      { id: 'badgerSett', name: 'The Badger Sett', from: 0, at: 'barrier', s: 30, side: -1 },
+      { id: 'rabbitHole', name: 'The Rabbit Hole', from: 0, at: 'offset', s: 30, side: 1 },
+      { id: 'oldWell', name: 'The Old Well', from: 0, at: 'valley', s: 60, side: 1 },
+      { id: 'foxhole', name: 'The Foxhole', from: 0, at: 'woodFork', s: 90, side: -1 },
+      { id: 'sawdustPit', name: 'The Sawdust Pit', from: 0, at: 'burrowOut', s: 35, side: -1 },
+      { id: 'sawpit', name: 'The Sawpit', from: 0, at: 'logs', s: 55, side: 1 },
+      // the Root Tunnels: five down to the Warrens
+      { id: 'underburrow', name: 'The Underburrow', from: 1, at: 'start', s: 1820 },
+      { id: 'mineshaft', name: 'The Mineshaft', from: 1, at: 'start', s: 3060, side: 1 },
+      { id: 'drain', name: 'The Drain', from: 1, at: 'start', s: 4700, side: -1 },
+      { id: 'cistern', name: 'The Cistern', from: 1, at: 'start', s: 5400, side: 1 },
+      { id: 'dungeon', name: 'The Dungeon', from: 1, at: 'start', s: 6250, side: 1 },
+      // the Warrens: three down to the Deep
+      { id: 'plughole', name: 'The Plughole', from: 2, at: 'start', s: 3800 },
+      { id: 'abyss', name: 'The Abyss', from: 2, at: 'start', s: 4300, side: -1 },
+      { id: 'blackPit', name: 'The Black Pit', from: 2, at: 'start', s: 7000, side: 1 },
+    ],
+    risers: [
+      { id: 'sapRise', name: 'Sap Rise', from: 1, at: 'start', s: 3760, side: 1 },
+      { id: 'chimney', name: 'The Chimney', from: 1, at: 'start', s: 4519, side: 1 },
+      { id: 'rootLadder', name: 'The Root Ladder', from: 2, at: 'start', s: 3560, side: -1 },
+      { id: 'moleRun', name: 'The Mole Run', from: 2, at: 'start', s: 6300, side: -1 },
+      { id: 'updraft', name: 'The Updraft', from: 3, at: 'start', s: 4700, side: 1 },
+      { id: 'lanternShaft', name: 'The Lantern Shaft', from: 3, at: 'start', s: 6250, side: -1 },
+    ],
+  },
   signs: [{ at: 'woodFork', s: -30, text: '◀ RIDGE ROUTE' }, { at: 'camels', s: -30, text: '◀ TREETOP LINE' }],
   branches: [
     // (The HIGH ROAD, an elevated gutter you jumped up into off the launch ramp, is parked:

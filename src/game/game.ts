@@ -179,7 +179,8 @@ export class Game {
     this.courseGeo = new Course(course.layout());
     this.track = this.courseGeo.main;
     this.lastRib = -1;
-    this.world = buildWorld(this.scene, this.renderer, this.courseGeo.all, this.material, this.quality);
+    // (v23) the colony's tubes run underground: the land is shaped by the course on the surface
+    this.world = buildWorld(this.scene, this.renderer, this.courseGeo.all.filter((t) => !t.layout.guide), this.material, this.quality);
     this.courseGeo.fitNets(this.world.groundHeight); // the safety net hangs above the ground
     this.hemiBase = -1;
     const cg = this.courseGeo;

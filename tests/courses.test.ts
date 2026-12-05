@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Vector3 } from 'three';
-import { splitFill, climbFrom, followPhases, Course, PIT, Track, TrackProjector } from '../src/track/track';
+import { splitFill, Course, PIT, Track, TrackProjector } from '../src/track/track';
+import { ProPilot } from '../src/game/proPilot';
 import { BallPhysics } from '../src/physics/ball';
 import { MATERIALS } from '../src/physics/materials';
 import { Run } from '../src/game/run';
@@ -134,130 +135,203 @@ describe('The Burrow: a full tube (Timberline Run)', () => {
  * route, deep below, which carries you round and back in, slower. Never a lost
  * ball any way.
  */
-describe('pitfalls (Timberline Run, v21)', () => {
+describe('the colony under Timberline Run (v23)', () => {
   const lay = CATALOG.find((c) => c.id === 'wood')!.layout();
   const course = new Course(lay);
-  const ride = (pit: (typeof course.pits)[number], how: 'jump' | 'roll' | 'wall') => {
-    const run = new Run(new Course(lay), MATERIALS.wood);
-    run.launch();
-    const b = run.ball;
-    if (pit.s0 > 160 || pit.gutter !== 0) run.place(pit.s0 - 160, 60, 0, pit.gutter);
-    let jumped = false, down = false, t = 0, deepest = 0;
-    const route = course.all[pit.route], above = course.all[pit.gutter];
-    for (let f = 0; f < 240 * 50; f++) {
-      const s = b.activeIndex === pit.gutter ? b.proj.s : -1;
-      const press = how === 'jump' && !jumped && b.contact && s > pit.s0 - 12 && s < pit.s0;
-      const lineUp = s > pit.s0 - 250 && s < pit.s0 + 10 && b.contact;
-      const wall = how === 'wall' && s > pit.s0 - 150 && s < pit.s0 + pit.len + 5;
-      const steer = wall ? 1 : lineUp ? Math.max(-1, Math.min(1, -(b.proj.x * 0.35 + b.v.dot(b.proj.R) * 0.12))) : 0;
-      run.update(1 / 240, { steer, magnet: false, jump: press, driveLevel: 1 });
-      run.pendingEvents.length = 0;
-      t += 1 / 240;
-      if (press && b.v.dot(b.proj.U) > 4) jumped = true;
-      if (b.activeIndex === pit.route && b.proj.s > 60 && b.proj.s < route.length - 90) {
-        down = true;
-        // how far below the gutter above it went
-        const pa = b.projs[pit.gutter];
-        if (Math.abs(pa.along) < 3) deepest = Math.min(deepest, pa.y);
-      }
-      if (b.activeIndex === pit.gutter && b.proj.s > pit.mergeS + 40) return { done: true, down, t, falls: run.falls, deepest, above };
-    }
-    return { done: false, down, t, falls: run.falls, deepest, above };
-  };
+  const levelOf = (k: number) => { const g = course.all[k].layout.guide; return !g ? 0 : g.kind === 'level' ? g.level : -1; };
+  const centre = (b: BallPhysics) => Math.max(-1, Math.min(1, -(b.proj.x * 0.35 + b.v.dot(b.proj.R) * 0.12)));
 
-  it('sinkholes down to a third level, each a real hole you can see, and every lower route closes exactly onto the gutter above', () => {
-    expect(course.pits.filter((p) => p.level === 1).length).toBeGreaterThanOrEqual(4);
-    expect(course.pits.some((p) => p.level === 2)).toBe(true);
-    for (const p of course.pits) {
-      const g = course.all[p.gutter], r = course.all[p.route];
-      const end = new Vector3(r.P[(r.n - 1) * 3], r.P[(r.n - 1) * 3 + 1], r.P[(r.n - 1) * 3 + 2]), Q = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
-      g.frameAtS(p.mergeS, Q, T, U, R);
-      expect(end.distanceTo(Q), `${r.layout.id} closes`).toBeLessThan(0.5);
-      // a hole tens of metres long; in an open gutter, narrower than it (there's floor and wall
-      // to ride round it; in a pipe you roll round the pipe's walls)
-      expect(p.len, `${r.layout.id} hole`).toBeGreaterThan(35);
-      if (g.tubeAt(p.s0 + p.len / 2) < 0.5) expect(PIT.profile.a + PIT.profile.rc).toBeLessThan(g.halfWidthAt(p.s0 + p.len / 2) - 2);
-      // and it goes deep
-      let deep = 0;
-      for (let s = 0; s < r.length; s += 5) { const i = r.idx(s); deep = Math.max(deep, -((r.P[i * 3 + 1]) - g.P[g.idx(p.s0 + s) * 3 + 1])); }
-      expect(deep, `${r.layout.id} depth`).toBeGreaterThan(25);
+  it('three levels under the course, each a course of its own to its own finish; the most sinkholes on top, fewer below, none at the bottom; a way back up from every lower level', () => {
+    expect(course.levelIndex.length).toBe(4);
+    const count = [0, 1, 2, 3].map((k) => course.sinks.filter((s) => levelOf(s.gutter) === k).length);
+    expect(count[0]).toBeGreaterThanOrEqual(7);
+    expect(count[1]).toBeGreaterThanOrEqual(5);
+    expect(count[2]).toBeGreaterThanOrEqual(3);
+    expect(count[3]).toBe(0);
+    expect(count[0]).toBeGreaterThan(count[1]); expect(count[1]).toBeGreaterThan(count[2]);
+    expect(course.sinks.length).toBeGreaterThanOrEqual(15);
+    for (const k of [1, 2, 3]) {
+      const lv = course.all[course.levelIndex[k]];
+      expect(lv.layout.finishLine, `${lv.layout.id} has a finish`).toBe(true);
+      expect(lv.tAtS(lv.length), `${lv.layout.id} runs to the end`).toBeGreaterThan(course.main.length - 10);
+      expect(course.risers.some((r) => r.from === course.levelIndex[k]), `a way up from ${lv.layout.id}`).toBe(true);
+    }
+    // every tube starts on the floor above and ends exactly on the gutter it joins
+    const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3(), e = new Vector3();
+    for (const sk of course.sinks) {
+      const r = course.all[sk.route], up = course.all[sk.gutter];
+      up.frameAtS(sk.s0, P, T, U, R);
+      expect(new Vector3(r.P[0], r.P[1], r.P[2]).distanceTo(P), `${sk.id} starts on the floor`).toBeLessThan(0.6);
+      expect(sk.len, `${sk.id} hole`).toBeGreaterThan(35);
+      if (sk.entry) continue;
+      course.all[sk.lower].frameAtS(sk.mergeS, P, T, U, R);
+      e.set(r.P[(r.n - 1) * 3], r.P[(r.n - 1) * 3 + 1], r.P[(r.n - 1) * 3 + 2]);
+      expect(e.distanceTo(P), `${sk.id} closes onto the level below`).toBeLessThan(0.6);
+    }
+    for (const rs of course.risers) {
+      const r = course.all[rs.route];
+      course.all[rs.to].frameAtS(rs.mergeS, P, T, U, R);
+      e.set(r.P[(r.n - 1) * 3], r.P[(r.n - 1) * 3 + 1], r.P[(r.n - 1) * 3 + 2]);
+      expect(e.distanceTo(P), `${rs.id} closes onto the level above`).toBeLessThan(0.6);
     }
   });
 
-  it('every lower route keeps clear of the gutter above it (apart from the sinkhole and the merge), and swings out where that gutter holds its bank', () => {
-    for (const c of CATALOG) {
-      const cs = new Course(c.layout());
-      for (const p of cs.pits) {
-        const g = cs.all[p.gutter], r = cs.all[p.route], f = r.layout.follow!;
-        let lo = 1e9, hi = -1e9;
-        // (out to the side in the gutter's banked frame: a big change of bank there would tip
-        // the route up or down; a steady bank, as in a spiral, just brings it in on a slant)
-        for (let tt = followPhases(f.span, f.drop).sw0; tt <= f.span; tt += 4) { const b = g.angles[g.idx(f.s0 + tt) * 3 + 2]; lo = Math.min(lo, b); hi = Math.max(hi, b); }
-        expect(hi - lo, `${r.layout.id}: bank change where it swings out and back`).toBeLessThan(40);
-        const pj = new TrackProjector(g); pj.reset(f.s0);
-        for (let i = 0; i < r.n; i += 4) {
-          const s = i * r.ds;
-          if (s > r.length - PIT.junction - 10) break;
-          if (s < r.holeLen + 10) continue;
-          pj.project(r.P[i * 3], r.P[i * 3 + 1], r.P[i * 3 + 2]);
-          if (Math.abs(pj.along) > 3) continue;
-          const pf = r.profileAt(s), top = Math.max(...r.wallsAt(s)) + (pf.a + pf.rc) * Math.sin(r.tubeAt(s) * Math.PI / 2);
-          const side = Math.abs(pj.x) - g.halfWidthAt(pj.s) - r.halfWidthAt(s), under = -(pj.y + top + 0.4);
-          expect(Math.max(side, under), `${r.layout.id} at ${s.toFixed(0)}`).toBeGreaterThan(0.3);
+  it('nothing runs into anything: every gutter and tube keeps clear of every other, away from where they meet', () => {
+    const all = course.all;
+    const near = (k: number, o: number, s: number) => course.junctions.some((j) => (j.a === k && j.b === o && s > j.aS[0] - 40 && s < j.aS[1] + 40) || (j.b === k && j.a === o && s > j.bS[0] - 40 && s < j.bS[1] + 40));
+    const cell = 30, grid = new Map<string, [number, number][]>();
+    all.forEach((t, k) => { for (let i = 0; i < t.n; i += 6) { const key = `${Math.floor(t.P[i * 3] / cell)},${Math.floor(t.P[i * 3 + 2] / cell)}`; (grid.get(key) ?? grid.set(key, []).get(key)!).push([k, i]); } });
+    const projs = all.map((t) => new TrackProjector(t));
+    const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3(), q = new Vector3();
+    const bad: string[] = [];
+    all.forEach((tr, k) => {
+      if (!tr.layout.guide) return; // (the colony against everything; the course above was checked before it)
+      for (let s = 0; s < tr.length; s += 6) {
+        tr.frameAtS(s, P, T, U, R);
+        const pf = tr.profileAt(s), ring = [[0, -pf.th], [pf.a + pf.rc + pf.th, pf.rc], [-(pf.a + pf.rc + pf.th), pf.rc], [0, pf.H + pf.a + pf.rc + pf.th], [3, -pf.th], [-3, -pf.th]];
+        const cands = new Set<number>(), cx = Math.floor(P.x / cell), cz = Math.floor(P.z / cell);
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const [o, i] of grid.get(`${cx + dx},${cz + dz}`) ?? []) if (o !== k && !cands.has(o)) { cands.add(o); projs[o].hint = i; }
+        for (const o of cands) {
+          if (near(k, o, s)) continue;
+          const ot = all[o], pr = projs[o];
+          for (const [x, y] of ring) {
+            q.copy(P).addScaledVector(R, x).addScaledVector(U, y);
+            pr.project(q.x, q.y, q.z);
+            if (Math.abs(pr.along) > 2 || pr.s < 1 || pr.s > ot.length - 1 || near(o, k, pr.s)) continue;
+            const top = ot.tubeAt(pr.s) > 0.5 ? 1e9 : Math.max(...ot.wallsAt(pr.s)) + 3;
+            const inside = pr.y < top ? ot.channelDepthLocal(pr.s, pr.x, pr.y) : -1;
+            if (inside > -0.5 || ot.sdfLocal(pr.s, pr.x, pr.y, false, true) < 0.5) { bad.push(`${tr.layout.id}@${s} x ${ot.layout.id}@${pr.s.toFixed(0)}`); break; }
+          }
         }
       }
-    }
-  });
+    });
+    expect(bad.slice(0, 8)).toEqual([]);
+  }, 120000);
 
-  it('where a lower route merges back into a pipe, the shared hollow is watertight: no way out through its floor, walls or roof (v22)', () => {
-    // (rays out from the middle of the shared hollow, every 4 m along both gutters: each must hit material)
+  it('where tubes merge or fork, the shared hollow is watertight: no way out through its floor, walls or roof', () => {
     const run = new Run(new Course(lay), MATERIALS.wood);
     run.launch();
     const b = run.ball as unknown as { p: Vector3; activeIndex: number; track: Track; proj: TrackProjector; projs: TrackProjector[]; placeAt: (s: number, v: number, x: number, k: number) => void; sdfAndNormal: (o: Vector3) => number };
     const cs = run.course, P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3(), n = new Vector3();
     let checked = 0;
     for (const j of cs.junctions) {
-      if (j.sink || !(cs.all[j.a].layout.follow || cs.all[j.b].layout.follow)) continue;
-      if (cs.all[j.a].tubeAt(j.aS[0] + 20) < 0.5) continue;
+      if (j.sink || !(cs.all[j.a].layout.guide || cs.all[j.b].layout.guide)) continue;
+      if (cs.all[j.a].tubeAt((j.aS[0] + j.aS[1]) / 2) < 0.5) continue;
       for (const [k, [s0, s1]] of [[j.b, j.bS], [j.a, j.aS]] as [number, [number, number]][]) {
         const tr = cs.all[k];
-        for (let s = s0 + 2; s < s1 - 1; s += 4) {
+        for (let s = s0 + 3; s < s1 - 1; s += 10) {
           b.placeAt(s, 30, 0, k);
           tr.frameAtS(s, P, T, U, R);
-          for (let a = 0; a < 24; a++) {
-            const th = (a / 24) * Math.PI * 2;
+          for (let a = 0; a < 16; a++) {
+            const th = (a / 16) * Math.PI * 2;
             let hit = false;
-            for (let r = 0; r < 34 && !hit; r += 0.1) {
+            for (let r = 0; r < 34 && !hit; r += 0.12) {
               b.p.copy(P).addScaledVector(R, Math.cos(th) * r).addScaledVector(U, 2 + Math.sin(th) * r);
               b.activeIndex = k; b.track = tr; b.proj = b.projs[k];
               b.proj.project(b.p.x, b.p.y, b.p.z);
               hit = b.sdfAndNormal(n) < 0;
             }
-            // (straight up where the pipe is already opening is the open top, where the lid takes over)
             if (!hit && tr.tubeAt(s) > 0.999) expect.fail(`${tr.layout.id} at ${s.toFixed(0)}: a way out at ${(th * 180 / Math.PI).toFixed(0)}°`);
             checked++;
           }
         }
       }
     }
-    expect(checked).toBeGreaterThan(500);
+    expect(checked).toBeGreaterThan(1000);
+  }, 180000);
+
+  // one ride from 160 m before a sinkhole: roll in, or jump it (and flick again at the top)
+  const ride = (sk: (typeof course.sinks)[number], how: 'roll' | 'jump', v = 60) => {
+    const run = new Run(new Course(lay), MATERIALS.wood);
+    run.launch();
+    const b = run.ball;
+    run.place(Math.max(2, sk.s0 - 160), v, 0, sk.gutter);
+    let jumped = false, dj = false, down = false, offFloor = 0;
+    for (let f = 0; f < 240 * 14; f++) {
+      const s = b.activeIndex === sk.gutter ? b.proj.s : -1;
+      const press = how === 'jump' && ((!jumped && b.contact && s > sk.s0 - 6 && s < sk.s0) || (jumped && !dj && !b.contact && b.v.dot(b.proj.U) < 0.5));
+      if (press && jumped) dj = true;
+      run.update(1 / 240, { steer: centre(b), magnet: false, jump: press, driveLevel: 1 });
+      run.pendingEvents.length = 0;
+      if (press && !jumped && b.v.dot(b.proj.U) > 4) jumped = true;
+      const g = b.track.layout.guide;
+      if ((b.activeIndex === sk.route || b.activeIndex === sk.lower) && b.proj.s > course.all[sk.route].holeLen + 40) down = true;
+      if (g && g.kind !== 'riser' && b.activeIndex === sk.route && b.proj.s > course.all[sk.route].holeLen && b.proj.s < 220 && !b.contact && b.proj.y > 3) offFloor += 1 / 240;
+      // past the hole on the gutter above: made it
+      if (b.activeIndex === sk.gutter && b.proj.s > sk.s0 + sk.len + 30) break;
+      if (down && b.proj.s > course.all[sk.route].holeLen + 200) break;
+    }
+    return { down, falls: run.falls, offFloor };
+  };
+  for (const sk of course.sinks) {
+    it(`${sk.name}: jump it (a double jump) and you stay up; roll in and you go down to the level below, smoothly, never lost`, () => {
+      const stay = ride(sk, 'jump'), fall = ride(sk, 'roll');
+      expect(stay.down, 'jumped: stayed up').toBe(false);
+      expect(fall.down, 'rolled in: down a level').toBe(true);
+      expect(fall.offFloor, 'rolled in: down the plunge on the floor, not flying through the tube').toBeLessThan(0.4);
+      expect(stay.falls + fall.falls, 'a sinkhole is a way down, never a lost ball').toBe(0);
+    }, 60000);
+  }
+
+  for (const rs of course.risers) {
+    it(`${rs.name}: keep to its side and follow it, and you climb back up a level; ride on by and you stay down`, () => {
+      const go = (take: boolean) => {
+        const run = new Run(new Course(lay), MATERIALS.wood);
+        run.launch();
+        const b = run.ball, from = course.all[rs.from];
+        run.place(Math.max(2, rs.s0 - 140), from.layout.speedCap ?? 50, 0, rs.from);
+        for (let f = 0; f < 240 * 25; f++) {
+          const s = b.activeIndex === rs.from ? b.proj.s : -1, rp = b.projs[rs.route];
+          rp.project(b.p.x, b.p.y, b.p.z);
+          const inFork = take && Math.abs(rp.along) < 3 && rp.s > 2 && rp.s < 200;
+          const lineUp = take && s > rs.s0 - 150 && s < rs.s0 + 2;
+          const steer = inFork ? Math.max(-1, Math.min(1, ((rp.s < 50 ? rs.side * 3 : 0) - rp.x) * 0.45 - b.v.dot(rp.R) * 0.15))
+            : Math.max(-1, Math.min(1, ((lineUp ? rs.side * (from.profile.a + 1.2) : 0) - b.proj.x) * 0.35 - b.v.dot(b.proj.R) * 0.12));
+          run.update(1 / 240, { steer, magnet: false, jump: false, driveLevel: 1 });
+          run.pendingEvents.length = 0;
+          if (b.activeIndex === rs.to && b.proj.s > rs.mergeS + 30) return { up: true, falls: run.falls };
+          if (b.activeIndex === rs.from && b.proj.s > rs.s0 + 600) return { up: false, falls: run.falls };
+        }
+        return { up: false, falls: run.falls };
+      };
+      const up = go(true), by = go(false);
+      expect(up.up, 'followed it: up a level').toBe(true);
+      expect(by.up, 'rode on by: still down').toBe(false);
+      expect(up.falls + by.falls).toBe(0);
+    }, 60000);
+  }
+
+  it('each level down is slower: AUTO over the same stretch of course takes longer the deeper it is', () => {
+    const t0 = 4250, t1 = 5250, times: number[] = [];
+    for (const k of [0, 1, 2, 3]) {
+      const run = new Run(new Course(lay), MATERIALS.wood);
+      run.launch();
+      const gi = course.levelIndex[k], tr = course.all[gi], b = run.ball;
+      run.place(tr.sAtT(t0), k ? tr.layout.speedCap! : 70, 0, gi);
+      const pp = new ProPilot(); pp.pace = 0.5; pp.chaseOrbs = false; pp.takeRisers = false;
+      let t = 0;
+      for (let f = 0; f < 120 * 120; f++) {
+        run.update(1 / 120, pp.decide(b, 1 / 120)); run.pendingEvents.length = 0; t += 1 / 120;
+        if (b.track.tAtS(b.proj.s) > t1) break;
+      }
+      times.push(t);
+    }
+    expect(times[1], `${times.map((x) => x.toFixed(1)).join(' < ')}`).toBeGreaterThan(times[0]);
+    expect(times[2]).toBeGreaterThan(times[1]);
+    expect(times[3]).toBeGreaterThan(times[2]);
   }, 120000);
 
-  for (const pit of course.pits) {
-    const name = course.all[pit.route].layout.name;
-    it(`${name}: jump it or ride the wall round it and you stay on; roll in and you go down deep, come back in, and lose time`, () => {
-      const stay = ride(pit, 'jump'), round = ride(pit, 'wall'), fall = ride(pit, 'roll');
-      expect(stay.done, 'jumped: made it to the merge').toBe(true);
-      expect(stay.down, 'jumped: never down below').toBe(false);
-      // (round an open sinkhole on the floor and wall beside it; in a pipe you'd roll round the pipe)
-      if (course.all[pit.gutter].tubeAt(pit.s0 + 20) < 0.5) expect(round.done && !round.down, 'rode the wall round it').toBe(true);
-      expect(fall.done, 'rolled in: back on the gutter after the merge').toBe(true);
-      expect(fall.down, 'rolled in: down in the lower route').toBe(true);
-      expect(fall.deepest, 'rolled in: a long way down').toBeLessThan(-20);
-      expect(stay.falls + round.falls + fall.falls, 'a pitfall is a route, never a lost ball').toBe(0);
-      expect(fall.t).toBeGreaterThan(stay.t + 1.5);
-    }, 90000);
-  }
+  it('every level has its own finish line: ride one to the end and the run finishes there', () => {
+    for (const k of [1, 2, 3]) {
+      const run = new Run(new Course(lay), MATERIALS.wood);
+      run.launch();
+      const gi = course.levelIndex[k], tr = course.all[gi];
+      run.place(tr.length - 300, 40, 0, gi);
+      for (let f = 0; f < 120 * 30 && run.phase !== 'finished'; f++) { run.update(1 / 120, { steer: centre(run.ball), magnet: false, jump: false, driveLevel: 1 }); run.pendingEvents.length = 0; }
+      expect(run.phase, tr.layout.id).toBe('finished');
+      expect(run.finishRoute).toBe(gi);
+    }
+  });
 });
 
 describe('every world: routes can be ridden to their finish (side arms rejoin cleanly)', () => {

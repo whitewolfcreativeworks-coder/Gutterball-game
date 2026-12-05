@@ -95,7 +95,8 @@ describe('AUTO BALL (the pro driver)', () => {
     const pilot = new ProPilot();
     for (let k = 0; k < 300; k++) { pb.step(1 / 75, pilot.decide(pb, 1 / 75)); pb.events.length = 0; }
     course.all.forEach((t, i) => { t.time = times[i]; });
-    expect(pb.proj.s).toBeGreaterThan(tr.pads[0].s);
+    // (wherever it got to: on past the pad, or down a sinkhole after it, in main-course metres)
+    expect(pb.track.tAtS(pb.proj.s)).toBeGreaterThan(tr.pads[0].s);
     expect(tr.ghost.join()).toBe(before.ghost);
     expect(tr.padHit.join()).toBe(before.hit);
     expect(tr.holoUsed.join()).toBe(before.used);

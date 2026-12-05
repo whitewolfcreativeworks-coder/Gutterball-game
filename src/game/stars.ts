@@ -10,12 +10,12 @@ import { ORBS, type OrbScore } from './orbs';
  *
  * PAR: AUTO at middle pace (an engaged rider using pushes and the booster,
  * catching ~97% of the orbs) takes about this long, plus 10%, rounded up to
- * 5 s (tools/orb-lab.test.ts, 2026-12-04, steel; Wood re-measured 2026-12-05 with its sinkholes). The same for every ball:
+ * 5 s (tools/orb-lab.test.ts, 2026-12-04, steel; Wood, Water and Sand re-measured 2026-12-05 with the colony and the heavier ball). The same for every ball:
  * on some worlds one ball has the edge, which is the point of picking one.
  */
 export const PAR: Record<string, number> = {
-  wood: 115, concrete: 85, metal: 100, ice: 100, water: 95, glass: 105,
-  rubber: 90, sand: 90, mud: 80, stone: 70, grating: 90, snow: 100,
+  wood: 120, concrete: 85, metal: 100, ice: 100, water: 100, glass: 105,
+  rubber: 90, sand: 95, mud: 80, stone: 70, grating: 90, snow: 100,
 };
 
 export interface StarResult {

@@ -31,57 +31,71 @@ The two harder stars pull against each other: speed makes the orbs harder to hol
 - **Covered tunnels are vaulted:** a planked arch with timber ribs, lanterns and a warm strip of light along the crown, under a pitched roof. They used to be a flat ceiling the sun never reached, which read as a black slab.
 - **The ribs over the open gutter are back.** v20's widening had switched them off by mistake.
 
-## Pitfalls: sinkholes into black-hole tubes (v21, deepened in v22)
+## The colony: levels of tubes under the course (v21 pitfalls, v22 sinkholes, v23 colony)
 
-> "Instead of the left right thing ... having the new tube drop out from underneath you, like in a pit type thing, like a roller coaster you go down, and to avoid that you've got to jump up over it. Otherwise you fall, you go down in the down tunnel ... the pitfalls are literally that you fall down, you go down into other tubes that give you a slower time ... the main tube's hard, and then you kind of fall down to a lower tube level, and then you could even fall down to an even lower tube level, which is super easy ... that way you could race people." (founder, 2026-12-04)
+> "Instead of the left right thing ... having the new tube drop out from underneath you, like in a pit type thing ... Otherwise you fall, you go down in the down tunnel ... that way you could race people." (founder, 2026-12-04)
 >
-> "I only went down one pitfall on wood. There needs to be many more pitfalls. Where you fall down the tube to the lower levels if you don't do good?" (founder, 2026-12-05)
+> "It should feel like you're falling down a long tube ... a warped out indentation of the course that's ahead of you. You wanna go up the walls around it. You wanna jump over it. But if you can't ... you roll down into this other tube ... it really feels like it's taking you on a completely different course." (founder, 2026-12-05)
 >
-> "I love the pitfalls. The thing is, you don't fall very far ... it should feel like you're falling down a long tube ... you should be able to see it. Should be like a warped out indentation of the course that's ahead of you. You wanna go up the walls around it. You wanna jump over it. But if you can't ... you roll down into this other tube. But it really feels like it's taking you on a completely different course ... each time you fall into one of these pitfall black hole tubes, your experience changes ... left-right splits can still be there occasionally." (founder, 2026-12-05)
+> "There needs to be more pitfalls ... like three times as many ... think about zooming back and looking at the whole course almost like you're looking at an ant colony ... the tubes can intersect again, but the idea is if you stay in the upper tubes, you get the faster time, and if you fall down in the lower tubes it takes you a longer route ... three or four different levels. The highest levels are the hardest. They get easier as you go down, so the highest levels would have the most pitfalls. And then when you get to the bottom level, there is no pitfall. You're just riding out the slowest course ... if you take the right path, there's always a chance to get back to an upper course, or the next course above you." (founder, 2026-12-05)
+>
+> "The ball just leaves the ground too easily ... it's almost like the ball needs more weight ... We're looking for a very smooth, fun, fast ride." (founder, 2026-12-05)
 
-Left/right tube splits never felt good: at speed in a pipe it's hard to tell what's happening when you have to choose. A **pitfall** replaces the choice with a skill. v21 made it a break in the gutter with a lower gutter 11 m below. That was fun, but it felt like falling one storey. In v22 a pitfall is a **sinkhole**: the floor ahead sags and opens into a tube that plunges 45 m and takes you off on a different course.
+Left/right tube splits never felt good: at speed in a pipe it's hard to tell what's happening when you have to choose. v21 replaced them with pitfalls, and v22 made each one a deep sinkhole into its own tube. **v23 turns those tubes into a colony.** Three whole levels run under Timberline Run, each a course of its own down to its own finish line. Sinkholes drop you a level, and risers bring you back up.
 
-**Timberline Run (Wood) has five:** four off the main line and one a level further down. That's fewer than v21's six, but each is much deeper and longer. A deep plunge needs room to dive, weave and climb back, and these five use the course's long straights.
+![The colony under Timberline Run](../screenshots/colony-atlas.png)
 
-| Sinkhole | Where | Hole | Black-hole tube | Its length | Depth | Cost of falling (55-70 m/s) |
-|---|---|---|---|---|---|---|
-| The Root Cellar | the launch plunge (in the pipe) | 55 m | under the launch pipe, the first drop and the first hill | about 590 m | 45 m | about 2.5-5 s |
-| The Mineshaft | inside the spiral tube | 55 m | weaves out under the spiral, merges back at its end | about 705 m | 45 m | about 4.5-5 s |
-| The Foxhole | the fork straight | 55 m | under the whole Burrow and the mill sweeps | about 1,090 m | 45 m | about 7 s |
-| The Underburrow | in the Foxhole | 55 m | a third level, under the Foxhole | about 470 m | 28 m more | about 2 s more |
-| The Sawpit | the log run | 55 m | under the vert wall and the funnel spiral, merging at its end | about 875 m | 45 m | about 4.5 s |
+| Level | Depth under the course | Slow current | Sinkholes in it | Ways back up |
+|---|---|---|---|---|
+| **Timberline Run** (the main course) | — | none | **7**: the Root Cellar, the Badger Sett, the Rabbit Hole, the Old Well, the Foxhole, the Sawdust Pit, the Sawpit | — |
+| **The Root Tunnels** (cyan and violet) | 45 m | 55 m/s (about 200 km/h) | **5**: the Underburrow, the Mineshaft, the Drain, the Cistern, the Dungeon | **2** to the main course: Sap Rise, the Chimney |
+| **The Warrens** (violet) | 90 m | 46 m/s | **3**: the Plughole, the Abyss, the Black Pit | **2** to the Root Tunnels: the Root Ladder, the Mole Run |
+| **The Deep** (magenta and orange) | 135 m | 38 m/s | **none**: the slowest ride to the finish | **2** to the Warrens: the Updraft, the Lantern Shaft |
 
-**How a sinkhole works** (`PitSpec`, `PIT` and `followPath` in `src/track/track.ts`; a course lists them in `pits`):
-- **You see it coming.** Violet rings mark the rim, and an orange line runs round the hole's inner edge. A glowing floor ribbon dips into it, and chevrons on the floor sit 42, 30 and 18 m before it. Rings of light run down the throat, so from above you can see how far it goes.
-- **A sag, then a plunge.** The lower tube starts exactly on the gutter's floor and peels away downward. First the floor sags 12 m over 70 m (you feel it start to suck you in). Then the tube dives the rest of the way and is 45 m down by 170 m. Where its hollow cuts the floor above, that's the hole: about 55 m long and as wide as the tube (6 m).
-- **Three ways past.** Jump in the last 5-20 m and you sail over. In an open gutter the floor and walls beside the hole are left standing, so you can **ride the wall round it**. In a pipe you roll round the pipe's walls. Otherwise you roll in.
-- **A different course down there.** The lower tube is a narrower pipe all the way with its own look: violet and cyan glowing walls (magenta a level further down), and rings flashing past in the dive. Deep down it levels out from the banking above and weaves its own line from side to side. Then it climbs (a gentle rise, six times longer than it is deep), swings 24 m out to the side, and comes back in from the side over the last 120 m. For the last 80 m it shares one hollow with the gutter it rejoins.
-- **A slow current.** A first lower level runs at 55 m/s at most (a second at 45). Pushes, the booster and drive don't carry you past it, and turbo and FLOW lift it only a little. It opens up toward the merge, so you roll back up into the race.
-- **Never lost.** A ball falling into a sinkhole is going somewhere, so the recall beam leaves it alone. A lower route has no orbs in the dive, and its own orb line after that.
-- **A sinkhole on a lower route** drops you one more level: the Foxhole has the Underburrow.
-- **AUTO always jumps them.**
-- **The merge is watertight (v22).** Where the narrower lower pipe merges back into a pipe, the shared hollow is the sweep of the one pipe's shape into the other's. The tube-split hull assumed both pipes were the same shape, and it dipped under the narrower one's floor, so a fast ball fell through at the Mineshaft's merge. The shared hollow also has a skin of its own wherever it runs outside both pipes, such as the roof from crown to crown.
+That makes 15 sinkholes (three times v22's five) and 6 risers. The top is the hardest and the fastest; each level down is easier and slower. Fall early and you'd better take a riser.
 
-**Left/right splits stay, occasionally.** Wood keeps its High Road and Ridge Route, and the other eleven worlds keep their splits for now.
+**A sinkhole** (`ColonySinkSpec`). You see it coming: violet rings round the rim, chevrons on the floor, a glow dipping in, rings of light down its throat. The floor sags 12 m over 70 m, then the chute plunges to the level below.
+- Jump it: a jump at the edge, then flick again at the top of it (the double jump's float carries you over).
+- Ride the wall round it, in the open gutter.
+- Or roll in. The chute dives with you on its floor. It runs on beside the level below, out to the side, and merges in. The first sinkhole into a level is that level's own start.
+
+**A riser** (`ColonyRiserSpec`) is a fork off a lower level. A hint names it ("◀ Keep LEFT: The Mole Run, back up to the Root Tunnels!"). Keep to its side and follow it as it peels away. It glows gold and green, the way back up. It climbs and merges into the level above from the side; up to the main course, it opens out as the main course's own gutter does.
+
+**How it's built** (`src/track/colony.ts`). Everything is laid out on the main course's own distance (t):
+- **The spine** is the main course's centreline with its loops, rolls and lift hills (with their drops) bridged over, then smoothed (40 m side to side, 80 m up and down). A level is a calm, sweeping version of the course above. Wide spirals it follows round. Distances along the colony are measured on the spine, so a plunge or a climb is the same length even under a bridged loop.
+- **A level** runs `depth` m straight down from the spine (world vertical, so no bend above can pinch it). It weaves its own line ±18 m, calm round its own sinkholes and forks. It goes deeper, on a gentle ramp, wherever anything else on the course passes close to it (up to 26 m deeper, round the big spiral).
+- **A chute or a riser** is a blend between the gutter it leaves and the one it joins, both known at every t. So it always starts and ends exactly on them, however either one bends.
+- The colony's tubes run underground. The land is shaped by the course on the surface, so the forest and the trestles look as they did.
+
+**The weight** (v23). In a pipe the ball used to have no extra weight at all, so it floated off the floor and across the tube.
+- **In a colony tube** it's held to the floor. Wherever the floor curves away under it (the lip of a sinkhole, the top of a climb), it's pulled down exactly as hard as it would lift off, plus a little (up to 12 g). A ball that does float is brought back down at 3 g. Never on a jump: it never reaches up for a ball flying over a sinkhole.
+- **In every pipe** a ball that comes off the floor or a wall is pulled back onto it, as in the open gutter (never onto a roof).
+- **Everywhere** it presses into the floor a little harder at speed (1.8 g), and hugs back down over crests from a little higher (2.2 m).
+
+Designed gap jumps and kickers keep their flight. Rolling into any of the 15 sinkholes, the ball now goes down the plunge on the floor.
+
+**AUTO** jumps every sinkhole on every level, with a double jump over the far side. It stays on the main course at every pace, with no lost balls. If it ever finds itself down in the colony, it takes the next riser up.
 
 **Checked by:**
-- `tools/pit-lab.test.ts`: every sinkhole at 40-90 m/s. It tries no jump, jumps from 5, 20 and 40 m out, and riding the left or right wall. Where does the ball end up, is it ever lost, and what does falling cost?
-- `tools/pit-geo.test.ts`: clearance between each lower route and the gutter above it, the bank where it swings out, and its steepest slope.
-- `tools/auto-pits.test.ts`: AUTO at every pace. Which gutters did it ride, and where was it ever lost?
-- `tools/course-map.test.ts`: a course's main line every 10 m (bank, pitch, pipe, loop), with the spots where a sinkhole fits and the stretches where a lower route can merge back.
-- `tests/courses.test.ts`, for every sinkhole on Wood:
-  - Jump it and you stay on. In an open gutter, ride the wall round it and you stay on.
-  - Roll in and you go more than 20 m down, come back in and lose time.
-  - It's never a lost ball.
-  - Every lower route closes exactly and keeps clear of the gutter above.
-  - Every merge into a pipe is watertight.
+- `tests/courses.test.ts`, the colony:
+  - Its shape: 3 levels to their own finishes; 7 / 5 / 3 / 0 sinkholes; a way up from every level; every tube starts on the floor above and closes exactly.
+  - Nothing runs into anything.
+  - Every merge and fork into a pipe is watertight.
+  - For every sinkhole: a double jump stays up; rolling in goes down a level, on the floor, never lost.
+  - For every riser: follow it and you climb a level; ride by and you stay.
+  - Each level has its own finish line.
+- `tools/colony-lab.test.ts`: every sinkhole at chosen speeds (roll, jump, wall rides) and every riser (take or pass). Where does the ball end up, and is it ever off the floor in the plunge?
+- `tools/colony-check.test.ts`: clearances between every pair of gutters, each tube's steepest slope and tightest crest, and the extra depth.
+- `tools/course-atlas.test.ts` and `scripts/atlas-plot.py`: the zoomed-out picture above.
+- `tools/auto-pits.test.ts`: AUTO at every pace. Which gutters did it ride, and was it ever lost?
+- `tools/course-map.test.ts`: the main course every 10 m.
 
-**Racing.** With the gutter 19 m wide, several balls fit side by side. Falling a level is how you lose a race and jumping clean is how you win it.
+**Racing.** Several balls fit side by side in the 19 m gutter. Falling a level is how you lose a race, a riser is how you claw it back, and jumping clean is how you win it.
 
 **Next:**
-1. **The other eleven worlds.** Add sinkholes on their straights, and keep a split here and there.
-2. **A way back up.** A kicker or a lift from a lower level into the one above.
-3. **Sinkholes on the alternate routes** (the Ridge Route).
+1. **The other eleven worlds.** A colony under each, each with its own character, and a split here and there.
+2. **Seeing the colony.** A minimap of the levels, showing which one you're on and where the risers are.
+3. **Riser feel in play.** On a phone, check how easy it is to keep to a side and follow the riser out.
 
 ## The orbs (`src/game/orbs.ts`)
 
@@ -130,7 +144,7 @@ Faster than the line's own pace is harder. That's the speed-against-orbs tension
 Three stars per course, kept separately for each ball, adding up across runs:
 1. **Finish.**
 2. **Orbs:** catch at least 90% of the orbs on your route.
-3. **Time:** beat the course's target time. That's AUTO at middle pace plus 10%, rounded up to 5 s: 70 s (Polished Stone) to 115 s (Wood).
+3. **Time:** beat the course's target time. That's AUTO at middle pace plus 10%, rounded up to 5 s: 70 s (Polished Stone) to 120 s (Wood).
 
 Auto Ball runs never earn stars (as with best times). The results screen shows the stars, points (best per course and ball), orbs caught and best streak. The menu shows your stars on every world for the ball you've picked.
 

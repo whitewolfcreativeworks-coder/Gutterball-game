@@ -39,6 +39,10 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   if (maps.map) { (surfaceMat as MeshStandardMaterial).color?.set(0xffffff); }
 
   const prof = track.profile;
+  // (v23) the colony's long tubes: a lighter ring, rows every 3 m on the straight runs, no
+  // outer shell where nobody sees it from outside, and cut into chunks the camera can cull
+  const colony = !!track.layout.guide;
+  const arcN = colony ? 8 : 12, curlN = colony ? 9 : 14;
   // Ring of the cross-section at a given tube curl: inner surface (part 0),
   // then the rim, outer shell and other rim (part 1). Every curl gives the same
   // vertex count, so rows of an open gutter and a closed pipe stitch together.
@@ -50,7 +54,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     const hit = ringCache2.get(key);
     if (hit) return hit;
     const pw = kw === 50 ? prof : { ...prof, a: prof.a * (kw / 50) };
-    const { pts: inner, nrm: nIn } = profileRing(pw, kc / 200, 12, 14, kl / 4, kr / 4);
+    const { pts: inner, nrm: nIn } = profileRing(pw, kc / 200, arcN, curlN, kl / 4, kr / 4);
     const outer = inner.map((p, i) => [p[0] - nIn[i][0] * prof.th, p[1] - nIn[i][1] * prof.th] as [number, number]);
     const ring: RingPt[] = [];
     let u = 0;
@@ -76,7 +80,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     ringCache2.set(key, ring);
     return ring;
   };
-  const nInner = profileRing(prof, 0, 12, 14).pts.length;
+  const nInner = profileRing(prof, 0, arcN, curlN).pts.length;
 
   // Junction carving: drop triangles of this track that lie inside the other
   // track's hollow, so a split pipe is a real opening, not two pipes crossing.
@@ -103,7 +107,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   const shellPositions: number[] = [], shellNormals: number[] = [], shellUvs: number[] = [], shellIdx: number[] = [];
   const M = ringFor(0).length;
   let runStart = -1;
-  const emitRun = (from: number, to: number, step: number) => {
+  const emitRun = (from: number, to: number, step: number, withShell = true) => {
     const baseS = positions.length / 3;
     const baseO = shellPositions.length / 3;
     let rows = 0;
@@ -120,7 +124,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
         if (r.part === 0) {
           positions.push(wx, wy, wz); normals.push(nx, ny, nz); uvs.push((r.u + 24) / TILE, s / TILE); fxuvs.push(r.u, s);
           fxmodes.push(track.fxMode[i * 3], track.fxMode[i * 3 + 1], track.fxMode[i * 3 + 2], track.tubeK[i]);
-        } else {
+        } else if (withShell) {
           shellPositions.push(wx, wy, wz); shellNormals.push(nx, ny, nz); shellUvs.push((r.u + 24) / TILE, s / TILE);
         }
       }
@@ -144,7 +148,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
         if (!inCarve || keep(positions, baseS, a, b, c, sRow)) indices.push(a, b, c);
         if (!inCarve || keep(positions, baseS, b, d, c, sRow)) indices.push(b, d, c);
       }
-      for (let k = 0; k < nShell - 1; k++) {
+      for (let k = 0; withShell && k < nShell - 1; k++) {
         const a = baseO + rI * nShell + k, b = a + 1, c = a + nShell, d = c + 1;
         if (!inCarve || keep(shellPositions, baseO, a, b, c, sRow)) shellIdx.push(a, b, c);
         if (!inCarve || keep(shellPositions, baseO, b, d, c, sRow)) shellIdx.push(b, d, c);
@@ -166,34 +170,50 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
           if (f2 !== fine) break;
           b++;
         }
-        let st = fine ? 1 : 2;
+        let st = fine ? 1 : colony ? 6 : 2;
         let to = b - ((b - a) % st);
         if (to <= a) { to = b; st = 1; }
-        emitRun(a, to, st);
+        // (a colony tube's outside only shows near where it meets another gutter, round its
+        // sinkhole and where it opens up into an open gutter)
+        const sA = a * track.ds;
+        const shell = !colony || fine || sA < track.holeLen + 80 || track.tubeK[a] < 0.99 || track.tubeK[to] < 0.99 || carve.some((c) => sA >= c.s0 - 60 && sA <= c.s1 + 60);
+        emitRun(a, to, st, shell);
         a = to;
       }
       runStart = -1;
     }
   }
 
-  const geo = new BufferGeometry();
-  geo.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
-  geo.setAttribute('normal', new BufferAttribute(new Float32Array(normals), 3));
-  geo.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
-  geo.setAttribute('fxuv', new BufferAttribute(new Float32Array(fxuvs), 2));
-  geo.setAttribute('fxmode', new BufferAttribute(new Float32Array(fxmodes), 4));
-  geo.setIndex(indices);
-  geo.computeTangents?.();
-  const surf = new Mesh(geo, surfaceMat);
-  surf.receiveShadow = true;
-  surf.name = 'gutterSurface';
-  g.add(surf);
+  // (a colony tube runs for kilometres: in ~300 m pieces, so only the ones in view are drawn)
+  const pieces = (idx: number[], sOfVertex: (v: number) => number, attrs: [number[], number][]) => {
+    if (!colony) return [{ idx, attrs }];
+    const byChunk = new Map<number, number[]>();
+    for (let i = 0; i < idx.length; i += 3) { const c = Math.floor(sOfVertex(idx[i]) / 300); (byChunk.get(c) ?? byChunk.set(c, []).get(c)!).push(idx[i], idx[i + 1], idx[i + 2]); }
+    return [...byChunk.values()].map((ix) => {
+      let lo = Infinity, hi = -1;
+      for (const v of ix) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      return { idx: ix.map((v) => v - lo), attrs: attrs.map(([a, w]) => [a.slice(lo * w, (hi + 1) * w), w] as [number[], number]) };
+    });
+  };
+  for (const pc of pieces(indices, (v) => fxuvs[v * 2 + 1], [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4]])) {
+    const geo = new BufferGeometry();
+    ['position', 'normal', 'uv', 'fxuv', 'fxmode'].forEach((nm, k) => geo.setAttribute(nm, new BufferAttribute(new Float32Array(pc.attrs[k][0]), pc.attrs[k][1])));
+    geo.setIndex(pc.idx);
+    geo.computeTangents?.();
+    const surf = new Mesh(geo, surfaceMat);
+    surf.receiveShadow = true;
+    surf.name = 'gutterSurface';
+    g.add(surf);
+  }
   // Animated fractal glow layer (see fractal.ts). (v21) A pitfall's lower route is a
   // "black hole" tube: the world's pattern in deep violet and electric cyan (a level
   // further down, hot magenta), streaming fast
   const worldTheme = FRACTAL_THEMES[mat.id] ?? FRACTAL_THEMES.wood;
   const depth = lowerLevel(track);
-  const theme = depth ? { ...worldTheme, a: depth > 1 ? 0xff2f7a : 0x9a5cff, b: depth > 1 ? 0x8a2cff : 0x18e0ff, strength: worldTheme.strength * 1.5 + 0.35, flow: 1.7, psy: 0.06, edge: 0.5 } : worldTheme;
+  // (v23) each level its own black-hole palette, deeper is hotter; a riser, the way back up, glows gold
+  const gk = track.layout.guide?.kind;
+  const pal: [number, number] = gk === 'riser' ? [0xffb42a, 0x7dff6a] : depth >= 3 ? [0xff2f7a, 0xff8a2a] : depth === 2 ? [0xd23cff, 0x5a3cff] : [0x9a5cff, 0x18e0ff];
+  const theme = depth ? { ...worldTheme, a: pal[0], b: pal[1], strength: worldTheme.strength * 1.5 + 0.35, flow: gk === 'riser' ? 1.1 : 1.7, psy: 0.06, edge: 0.5 } : worldTheme;
   const centerU = 0;
   const fx: FractalUniforms = { uFxTime: { value: 0 }, uFxIntensity: { value: 0.5 }, uFxSpeed: { value: 0 }, uFxTravel: { value: 0 }, uFxBallDark: { value: 0 }, uFxPhase: { value: 0 }, uFxTwistPh: { value: 0 }, uFxNow: { value: [0, 0] } };
   const closed = ringFor(1).filter((r) => r.part === 0);
@@ -201,11 +221,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   g.userData.fx = fx;
   g.userData.fxStrength = theme.strength;
 
-  const shellGeo = new BufferGeometry();
-  shellGeo.setAttribute('position', new BufferAttribute(new Float32Array(shellPositions), 3));
-  shellGeo.setAttribute('normal', new BufferAttribute(new Float32Array(shellNormals), 3));
-  shellGeo.setAttribute('uv', new BufferAttribute(new Float32Array(shellUvs), 2));
-  shellGeo.setIndex(shellIdx);
+  const shellPieces = pieces(shellIdx, (v) => shellUvs[v * 2 + 1] * TILE, [[shellPositions, 3], [shellNormals, 3], [shellUvs, 2]]);
   const shellColor = new Color(vis.tint).multiplyScalar(vis.surface === 'wood' ? 0.62 : 0.8);
   const shellMat = new MeshStandardMaterial({
     color: vis.surface === 'glass' ? 0xbfe8f0 : shellColor, map: vis.surface === 'glass' ? null : maps.map, roughness: Math.min(1, vis.roughness + 0.2), metalness: vis.metalness,
@@ -213,10 +229,16 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     alphaTest: maps.alphaMap ? 0.5 : 0, depthWrite: vis.surface !== 'glass',
   });
   if (maps.alphaMap) shellMat.alphaMap = maps.alphaMap;
-  const shell = new Mesh(shellGeo, shellMat);
-  shell.castShadow = vis.surface !== 'glass';
-  shell.receiveShadow = true;
-  g.add(shell);
+  for (const pc of shellPieces) {
+    if (!pc.idx.length) continue;
+    const shellGeo = new BufferGeometry();
+    ['position', 'normal', 'uv'].forEach((nm, k) => shellGeo.setAttribute(nm, new BufferAttribute(new Float32Array(pc.attrs[k][0]), pc.attrs[k][1])));
+    shellGeo.setIndex(pc.idx);
+    const shell = new Mesh(shellGeo, shellMat);
+    shell.castShadow = vis.surface !== 'glass' && !colony;
+    shell.receiveShadow = true;
+    g.add(shell);
+  }
 
   // ---- Tube splits: the shared roof over the rising divider, and the divider's top ----
   { const sp = buildSplitRoofs(track, carve.map((c) => c.other).filter((o) => !allTracks || allTracks.indexOf(track) < allTracks.indexOf(o)), carve, shellMat); if (sp) g.add(sp); }
@@ -229,13 +251,13 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
 
   // ---- (v21) Pitfalls: a glowing rim round each sinkhole, and rings down the plunge ----
   { const pr = buildSinkholes(track); if (pr) g.add(pr); }
-  if (depth) { const dr = buildDiveRings(track, depth); if (dr) g.add(dr); }
+  if (depth && gk !== 'riser') { const dr = buildDiveRings(track, depth); if (dr) g.add(dr); }
 
   // ---- (v21) Neon rim lines along the wall tops: the edge the ball can't rise past ----
   { const rim = buildRimLights(track, theme); if (rim) { g.add(rim); g.userData.rim = (rim.material as ShaderMaterial).uniforms; } }
 
-  // ---- Supports / trestles ----
-  g.add(buildSupports(track, mat, groundHeight, allTracks ?? [track]));
+  // ---- Supports / trestles ---- ((v23) not under the colony's tubes: they run through the ground)
+  if (!colony) g.add(buildSupports(track, mat, groundHeight, allTracks ?? [track]));
 
   // ---- Tunnel roofs (covered bridges) ----
   g.add(buildRoofs(track, mat));
@@ -249,7 +271,10 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   if (chain) { g.add(chain); g.userData.chain = chain.material; }
 
   // ---- Start & finish arches ----
-  if (!isBranch || track.layout.finishLine) {
+  if (track.layout.guide) {
+    // (v23) a level of the colony: no start arch (it starts at a sinkhole), but its own finish
+    if (track.layout.finishLine) g.add(buildArch(track, track.length - 62, 'FINISH', mat));
+  } else if (!isBranch || track.layout.finishLine) {
     g.add(buildArch(track, isBranch ? 2 : 3, isBranch ? track.layout.name.toUpperCase() : 'START', mat));
     g.add(buildArch(track, track.length - 62, 'FINISH', mat));
     for (const sg of track.layout.signs ?? []) { const st = track.segmentStarts.find((x) => x.label === sg.at); if (st) g.add(buildArch(track, st.s + sg.s, sg.text, mat)); }
@@ -439,8 +464,12 @@ function makeColumnTest(tracks: Track[]) {
   };
 }
 
+// (one column test for the whole course, shared by every gutter's supports; (v23) the colony's
+// levels run underground, so only its chutes and risers, near the surface, can be in the way)
+const columnTests = new WeakMap<Track[], ReturnType<typeof makeColumnTest>>();
 function buildSupports(track: Track, mat: MaterialProfile, groundHeight: (x: number, z: number) => number, allTracks: Track[]) {
-  const colFree = makeColumnTest(allTracks);
+  let colFree = columnTests.get(allTracks);
+  if (!colFree) { colFree = makeColumnTest(allTracks.filter((t) => t.layout.guide?.kind !== 'level')); columnTests.set(allTracks, colFree); }
   const g = new Group();
   const legGeo = mat.visual.surface === 'wood' ? new BoxGeometry(0.35, 1, 0.35) : new CylinderGeometry(0.35, 0.45, 1, 10);
   const color = mat.visual.surface === 'wood' ? 0x6a4a2c : mat.visual.surface === 'glass' ? 0xdfe8ea : new Color(mat.visual.tint).multiplyScalar(0.55).getHex();
@@ -583,6 +612,8 @@ function buildRimLights(track: Track, theme: { a: number }): Mesh | null {
  */
 /** How many levels down a gutter is (0 for the main course and its branches). */
 function lowerLevel(track: Track) {
+  const g = track.layout.guide;
+  if (g) return g.kind === 'riser' ? Math.max(1, g.from) : g.level;
   let n = 0;
   for (let t: Track | undefined = track; t?.layout.follow; t = t.layout.follow.parent) n++;
   return n;
@@ -660,7 +691,10 @@ function buildDiveRings(track: Track, depth: number): Group | null {
   const m = new MeshBasicMaterial({ color: new Color(depth > 1 ? 0xff3a8a : 0x30e8ff).multiplyScalar(2.1), toneMapped: false });
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   const Q = new Vector3(), QT = new Vector3(), QU = new Vector3(), QR = new Vector3();
-  const par = track.layout.follow!.parent, s0 = track.layout.follow!.s0;
+  // (the gutter above, and where along it each point of this tube is)
+  const par = track.layout.follow?.parent ?? track.colonyUpper;
+  if (!par) return null;
+  const parS = (s: number) => (track.layout.follow ? track.layout.follow.s0 + s : par.sAtT(track.tAtS(s)));
   const end = Math.min(track.length - 120, PIT.dive + 30);
   for (let s = 6; s < end; s += s < track.holeLen ? 6 : 9) {
     track.frameAtS(s, P, T, U, R);
@@ -670,8 +704,8 @@ function buildDiveRings(track: Track, depth: number): Group | null {
     let closed = true;
     if (s < track.holeLen + 4) {
       // in the hole: keep the arc below the gutter's floor (its floor curve, not just its centreline)
-      par.frameAtS(s0 + s, Q, QT, QU, QR);
-      const pf = par.profileAt(s0 + s);
+      par.frameAtS(parS(s), Q, QT, QU, QR);
+      const pf = par.profileAt(parS(s));
       const below = (v: Vector3) => {
         const lx = (v.x - Q.x) * QR.x + (v.y - Q.y) * QR.y + (v.z - Q.z) * QR.z, ly = (v.x - Q.x) * QU.x + (v.y - Q.y) * QU.y + (v.z - Q.z) * QU.z;
         const ax = Math.abs(lx), fy = ax <= pf.a ? 0 : pf.rc - Math.sqrt(Math.max(0, pf.rc * pf.rc - Math.min(pf.rc, ax - pf.a) ** 2));

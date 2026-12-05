@@ -15,7 +15,7 @@ import { Vector3 } from 'three';
  *    after big air.
  * `trick` names what it's doing (for the HUD).
  */
-export type Trick = '' | 'PUSH' | 'TURBO' | 'PAD' | 'HOLOGRAM' | 'AIR' | 'GAP' | 'BEAM' | 'GRIP' | 'DODGE' | 'GAS' | 'CARVE' | 'BRAKE';
+export type Trick = '' | 'PUSH' | 'TURBO' | 'PAD' | 'HOLOGRAM' | 'AIR' | 'GAP' | 'BEAM' | 'GRIP' | 'DODGE' | 'GAS' | 'CARVE' | 'BRAKE' | 'UP';
 
 const PP_TMP = new Vector3();
 
@@ -39,6 +39,8 @@ export class ProPilot {
   insane = false;
   /** (v20) Ride the orb line (catch the orbs) wherever there is one. */
   chaseOrbs = true;
+  /** (v23) Down in the colony, take the way back up when one comes. */
+  takeRisers = true;
   /** How it rides the orb line: aim this many seconds ahead, how hard it pulls onto the line and matches its drift. */
   orbTune = { lead: 0.12, kP: 0.5, kD: 0.3, slew: 10, kY: 0.6, relax: 1 };
   /** Recording the orb line (tools/orb-lines.test.ts): through the turns, hands off and let the ball ride. */
@@ -55,7 +57,7 @@ export class ProPilot {
     const c = new ProPilot();
     c.lastTargetX = this.lastTargetX; c.steerOut = this.steerOut; c.pushT = this.pushT; c.airT = this.airT; c.padK = this.padK; c.brakeT = this.brakeT;
     c.trick = this.trick; c.trickHold = this.trickHold;
-    c.lastP.copy(this.lastP); c.lastTrack = this.lastTrack; c.cautiousTo = this.cautiousTo; c.pace = this.pace; c.insane = this.insane; c.chaseOrbs = this.chaseOrbs; c.orbTune = this.orbTune; c.reference = this.reference;
+    c.lastP.copy(this.lastP); c.lastTrack = this.lastTrack; c.cautiousTo = this.cautiousTo; c.pace = this.pace; c.insane = this.insane; c.chaseOrbs = this.chaseOrbs; c.takeRisers = this.takeRisers; c.orbTune = this.orbTune; c.reference = this.reference;
     return c;
   }
 
@@ -184,6 +186,11 @@ export class ProPilot {
     let jump = false;
     // (a pitfall's sinkhole: always jump it, a fraction of a second before it opens)
     for (let d = 0; d < speed * 0.3; d += 1) if (tr.pitsAt.some((p) => Math.abs(p.s0 - (s + d)) < 1.5)) { jump = true; this.say('GAP'); break; }
+    // (v23) over a sinkhole and coming down short of the far side: flick again (the double
+    // jump's float carries you across)
+    // (over the hole you may already count as in the tube below: measure on the gutter above)
+    const upT = tr.colonyUpper && s < tr.holeLen + 10 ? tr.colonyUpper : tr, su = upT === tr ? s : upT.sAtT(tr.tAtS(s));
+    if (!jump && !ball.contact && ball.airJumpsLeft > 0 && ball.v.dot(pr.U) < 0.5 && upT.pitsAt.some((p) => su > p.s0 - 8 && su < p.s0 + p.len - speed * 0.3)) { jump = true; this.say('GAP'); }
     if (!jump) for (let d = 0; d < speed * 0.3; d += 1) if (tr.isGap(s + d)) {
       // flying fast, a short gap is just a skim: the ball drops only centimetres crossing it,
       // and a jump would only throw it high (and long) off the far side
@@ -298,6 +305,19 @@ export class ProPilot {
             if (yT > 2 || pr.y > 2.5) steer = Math.max(-1, Math.min(1, side * ((yT - pr.y) * o.kY - ball.v.dot(pr.U) * 0.15)));
           }
         }
+      }
+    }
+    // (v23) down in the colony: take the way back up. Keep to a riser's side coming up to its
+    // fork, then follow it as it peels away and climbs.
+    const lg = tr.layout.guide;
+    if (lg && lg.kind === 'level' && climb === 0 && this.takeRisers) {
+      for (const j of ball.junctions) {
+        if (j.a !== ball.activeIndex || j.bS[0] !== 0 || j.sink) continue;
+        const rg = ball.tracks[j.b].layout.guide;
+        if (!rg || rg.kind !== 'riser') continue;
+        const d = j.aS[0] - s, rp = ball.projs[j.b];
+        if (d > 0 && d < 160) { targetX = rg.side * (tr.profile.a + 1.2); steer = Math.max(-1, Math.min(1, (targetX - pr.x) * 0.35 - vLat * 0.12)); this.say('UP', 0.4); }
+        else if (d <= 0 && s < j.aS[1] + 40 && Math.abs(rp.along) < 3) steer = Math.max(-1, Math.min(1, ((rp.s < 50 ? rg.side * 3 : 0) - rp.x) * 0.45 - ball.v.dot(rp.R) * 0.15));
       }
     }
     this.lastTargetX = targetX;
