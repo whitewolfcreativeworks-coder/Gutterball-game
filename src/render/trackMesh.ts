@@ -249,7 +249,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     g.add(buildArch(track, track.length - 62, 'FINISH', mat));
     for (const sg of track.layout.signs ?? []) { const st = track.segmentStarts.find((x) => x.label === sg.at); if (st) g.add(buildArch(track, st.s + sg.s, sg.text, mat)); }
     for (let c = 1; c < track.checkpoints.length; c++) if (track.tubeAt(track.checkpoints[c]) === 0) g.add(buildCheckpointPosts(track, track.checkpoints[c]));
-  } else {
+  } else if (!track.layout.follow) {
+    // (a pitfall's lower route gets no arch: its start is right under the break, and the
+    // hint names it as you drop in)
     g.add(buildArch(track, 2, track.layout.name.toUpperCase(), mat));
   }
   return g;
@@ -575,30 +577,28 @@ function buildRimLights(track: Track, theme: { a: number }): Mesh | null {
  * aiming for. Bright enough to read at 250 km/h down a dark pipe.
  */
 function buildPitRings(track: Track): Group | null {
+  // (v21) every pitfall: a hot orange edge where the gutter breaks off, and a cyan one
+  // round the far side you're jumping for (round the whole pipe, or wall top to wall top)
+  if (!track.pitsAt.length) return null;
   const g = new Group();
   const hazard = new MeshBasicMaterial({ color: new Color(0xff6a1a).multiplyScalar(2.4), toneMapped: false });
   const target = new MeshBasicMaterial({ color: new Color(0x3ff0ff).multiplyScalar(2.2), toneMapped: false });
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   const ring = (s: number, m: MeshBasicMaterial, inset: number) => {
     track.frameAtS(s, P, T, U, R);
-    const prof = track.profileAt(s);
-    const { pts, nrm } = profileRing(prof, 1, 10, 12);
+    const prof = track.profileAt(s), curl = track.tubeAt(s) > 0.5 ? 1 : 0;
+    const [hL, hR] = track.wallsAt(s);
+    const { pts, nrm } = profileRing(prof, curl, 10, 12, hL, hR);
     const pts3 = pts.map(([x, y], i) => new Vector3().copy(P).addScaledVector(R, x + nrm[i][0] * inset).addScaledVector(U, y + nrm[i][1] * inset));
-    const curve = new CatmullRomCurve3(pts3, true);
-    g.add(new Mesh(new TubeGeometry(curve, 96, 0.16, 6, true), m));
+    const curve = new CatmullRomCurve3(pts3, curl === 1);
+    g.add(new Mesh(new TubeGeometry(curve, 96, 0.16, 6, curl === 1), m));
   };
-  let st = -1;
-  for (let i = 0; i <= track.n; i++) {
-    const gap = i < track.n && track.gap[i] === 1;
-    if (gap && st < 0) st = i;
-    if (!gap && st >= 0) {
-      const s0 = st * track.ds, s1 = i * track.ds;
-      if (track.tubeAt(s0 - 2) > 0.5) { ring(s0 - 0.3, hazard, 0.2); ring(s0 - 6, hazard, 0.25); }
-      if (track.tubeAt(s1 + 2) > 0.5) ring(s1 + 0.3, target, 0.2);
-      st = -1;
-    }
+  for (const p of track.pitsAt) {
+    const s0 = p.s0, s1 = p.s0 + p.len;
+    ring(s0 - 0.3, hazard, 0.2); ring(s0 - 6, hazard, 0.25);
+    ring(s1 + 0.3, target, 0.2);
   }
-  return g.children.length ? g : null;
+  return g;
 }
 
 const ARCH_SEG = 14;

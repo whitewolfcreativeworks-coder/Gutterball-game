@@ -59,7 +59,7 @@
 - **Math:** p ← |p| / (p·p) − c, with orbit traps. Folding plus inversion gives swirling nested cells.
 - **Walls:** organic filaments in warm amber and orange. Built: two parallax layers, hue cycling, warp rings.
 - **Course geometry:** gentle meanders with mirrored S-pairs, plus classic coaster vocabulary: drops, camelbacks, banks, corkscrew, loop.
-- **Signature:** launch-tube split (The Plunge / Daybreak), The Burrow with the Skylight, the High Road, the bridge roof, the spiral tube.
+- **Signature:** six pitfalls on three levels (the Root Cellar in the launch plunge, the Hollow Log, the Foxhole with the Underburrow beneath it, the Millrace, the Sawpit), The Burrow, the bridge roof, the spiral tube.
 - **Role:** the introduction and the reference for everything else.
 
 ## 2 · CONCRETE — Menger sponge / Sierpinski carpet

@@ -1,9 +1,10 @@
 /**
- * PIT LAB: the pitfall in the Burrow (Wood). The ball arrives 160 m before the
- * pit at a range of speeds, centred, and either rides on hands-off or jumps a
- * chosen distance before the pit. Where does it end up (main line or the
- * Underburrow), does it ever get lost (recall), and what does falling in cost
- * by the time both lines have merged again? Writes PIT_LAB_OUT.
+ * PIT LAB: every pitfall on a course (PIT_COURSE, default wood). For each, the
+ * ball arrives 160 m before the break at a range of speeds, centred, and either
+ * rides on hands-off or jumps a chosen distance before the break. Where does it
+ * end up (on the line, or down in the lower route), does it ever get lost (a
+ * recall), and what does falling in cost by the time both have merged again?
+ * Writes PIT_LAB_OUT.
  */
 import { it } from 'vitest';
 import { writeFileSync } from 'node:fs';
@@ -14,33 +15,46 @@ import { CATALOG } from '../src/commerce/catalog';
 import { ballKind } from '../src/physics/balls';
 
 it('pit lab', () => {
-  const c = CATALOG.find((x) => x.id === 'wood')!;
+  const id = process.env.PIT_COURSE ?? 'wood';
+  const c = CATALOG.find((x) => x.id === id)!;
   const out: string[] = [];
   const course = new Course(c.layout());
-  const main = course.main;
-  const pit = main.segmentStarts.find((g) => g.label === 'pit')!.s;
-  const merge = main.segmentStarts.find((g) => g.label === 'burrowMerge')!.s + 60;
-  const ui = course.all.findIndex((t) => t.layout.id === 'underburrow');
-  for (const v of [40, 55, 70, 90]) {
-    for (const jumpAt of [-1, 2, 12, 30, 50, 80]) {
-      const run = new Run(new Course(c.layout()), MATERIALS.wood, {}, ballKind(process.env.PIT_BALL ?? 'steel'));
-      run.launch();
-      const b = run.ball;
-      b.placeAt(pit - 160, v);
-      let t = 0, under = false, jumped = false, recalls = 0, tMerge = -1;
-      for (let f = 0; f < 240 * 30; f++) {
-        const s = b.activeIndex === 0 ? b.proj.s : -1;
-        const doJump = jumpAt >= 0 && !jumped && b.contact && s > pit - jumpAt && s < pit;
-        if (doJump) jumped = true;
-        const r0 = run.falls;
-        run.update(1 / 240, { steer: 0, magnet: false, jump: doJump, driveLevel: 1 } as any);
-        if (run.falls > r0) recalls++;
-        t += 1 / 240;
-        if (b.activeIndex === ui && b.proj.s > 60 && b.proj.s < course.all[ui].length - 80) under = true; // (well down the Underburrow, not just passing over its mouth)
-        if (b.activeIndex === 0 && b.proj.s > merge && tMerge < 0) { tMerge = t; break; }
+  const only = process.env.PIT_ONLY;
+  const speeds = (process.env.PIT_V ?? '40,55,70,90').split(',').map(Number);
+  const jumps = (process.env.PIT_JUMPS ?? '-1,2,12,30,50,80').split(',').map(Number);
+  for (const pit of course.pits) {
+    const g = course.all[pit.gutter], route = course.all[pit.route];
+    if (only && route.layout.id !== only) continue;
+    out.push(`== ${route.layout.name} (level ${pit.level}) on ${g.layout.id} at ${pit.s0.toFixed(0)} m, merges at ${pit.mergeS.toFixed(0)}`);
+    for (const v of speeds) {
+      for (const jumpAt of jumps) {
+        const run = new Run(new Course(c.layout()), MATERIALS[id], {}, ballKind(process.env.PIT_BALL ?? 'steel'));
+        run.launch();
+        const b = run.ball;
+        // (a pit near the start: ride in from the launch, as you would)
+        if (pit.s0 - 160 > 0 || pit.gutter !== 0) run.place(pit.s0 - 160, v, 0, pit.gutter);
+        let t = 0, under = false, jumped = false, recalls = 0, tMerge = -1, vMin = 1e9;
+        const via: string[] = [], lost: string[] = [];
+        let last = -1;
+        for (let f = 0; f < 240 * 40; f++) {
+          const s = b.activeIndex === pit.gutter ? b.proj.s : -1;
+          const doJump = jumpAt >= 0 && !jumped && b.contact && s > pit.s0 - jumpAt && s < pit.s0;
+          
+          const r0 = run.falls, k0 = b.activeIndex, s0 = b.proj.s, v0 = b.v.length();
+          // (a rider lines up in the middle for the jump, like anyone would)
+          const lineUp = s > pit.s0 - 250 && s < pit.s0 + 10 && b.contact;
+          const steer = lineUp ? Math.max(-1, Math.min(1, -(b.proj.x * 0.35 + b.v.dot(b.proj.R) * 0.12))) : 0;
+          run.update(1 / 240, { steer, magnet: false, jump: doJump, driveLevel: 1 } as never);
+          if (run.falls > r0) { recalls++; lost.push(`${course.all[k0].layout.id}@${s0.toFixed(0)} ${v0.toFixed(0)}m/s`); }
+          t += 1 / 240;
+          if (doJump && b.v.dot(b.proj.U) > 4) jumped = true; // (a press that didn't take, just after landing: press again)
+          if (b.activeIndex !== last) { last = b.activeIndex; via.push(course.all[last].layout.id); }
+          if (b.activeIndex === pit.route && b.proj.s > 60 && b.proj.s < route.length - 90) { under = true; vMin = Math.min(vMin, b.v.length()); }
+          if (b.activeIndex === pit.gutter && b.proj.s > pit.mergeS + 40 && tMerge < 0) { tMerge = t; break; }
+        }
+        out.push(`v${v} ${jumpAt < 0 ? 'nojump ' : 'jump@' + String(jumpAt).padEnd(3)} -> ${under ? 'DOWN ' : 'stays'} t ${tMerge.toFixed(2)}${under ? ` (slowest ${vMin.toFixed(0)} m/s)` : ''}  via ${via.join('>')}${recalls ? `  LOST ${lost.join(', ')}` : ''}`);
       }
-      out.push(`v${v} ${jumpAt < 0 ? 'nojump ' : 'jump@' + String(jumpAt).padEnd(3)} -> ${under ? 'UNDER' : 'main '} recalls ${recalls} t ${tMerge.toFixed(2)}`);
     }
   }
   writeFileSync(process.env.PIT_LAB_OUT ?? '/tmp/pit-lab.txt', out.join('\n'));
-});
+}, 900000);

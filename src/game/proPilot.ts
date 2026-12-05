@@ -187,7 +187,8 @@ export class ProPilot {
       // and a jump would only throw it high (and long) off the far side
       let len = 0; while (len < 80 && tr.isGap(s + d + len)) len += 1;
       const sink = 4.9 * (len / speed) ** 2;
-      if ((this.insane || this.pace >= 0.7) && sink < 0.45) { this.say('GAP'); break; }
+      // (never over a pitfall: its far side stands higher, so a skim drops you into it)
+      if ((this.insane || this.pace >= 0.7) && sink < 0.45 && !tr.pitsAt.some((p) => Math.abs(p.s0 - (s + d)) < 3)) { this.say('GAP'); break; }
       jump = true; this.say('GAP'); break;
     }
     if (blocked(pr.x) >= 0 && blocked(pr.x) < speed * 0.3 && bestScore < 100) jump = true;
@@ -217,7 +218,8 @@ export class ProPilot {
     let overGap = false;
     for (let d = -4; d < 30; d += 2) if (tr.isGap(s + d)) { overGap = true; break; }
     // (ripping: beam back down sooner. Air is slow, the gutter is fast)
-    if (ball.airborne && ball.airborneTime > 0.4 - 0.25 * this.pace && climb === 0 && !overGap) { magnet = true; this.say('BEAM', 0.5); }
+    // (not in a pipe: it holds you anyway, and the beam would stick you to its ceiling)
+    if (ball.airborne && ball.airborneTime > 0.4 - 0.25 * this.pace && climb === 0 && !overGap && tr.tubeAt(s) < 0.5) { magnet = true; this.say('BEAM', 0.5); }
     // ripping: a little hop off the surface? stick straight back down (air is slow, the throttle needs the track)
     if (!ball.contact && this.pace >= 0.7 && climb === 0 && !overGap && pr.y < 4.5 && pr.y > -0.5 && Math.abs(pr.x) < W) magnet = true;
 

@@ -1,7 +1,7 @@
 import { Quaternion, Vector3 } from 'three';
 import type { RollingState, SensoryEvent, SensoryState } from '../core/events';
 import { BALLS, buoyancyFor, knockVsSteel, knockSharpness, type BallKind } from './balls';
-import { Track, TrackProjector, splitFill, type Junction } from '../track/track';
+import { PIT, Track, TrackProjector, splitFill, type Junction } from '../track/track';
 import { halfWidth } from '../track/profile';
 import type { MaterialProfile } from './materials';
 
@@ -155,6 +155,8 @@ export class BallPhysics {
   readonly projs: TrackProjector[];
   /** Where two tracks share one hollow (tube splits / merges). */
   junctions: Junction[] = [];
+  /** (v21) The pitfalls (from the Course): which gutter, where the break starts, which lower route. */
+  pits: { gutter: number; s0: number; route: number }[] = [];
   /** Projection onto the main course (progress, checkpoints, finish). */
   get mainProj() { return this.projs[0]; }
   activeIndex = 0;
@@ -224,12 +226,12 @@ export class BallPhysics {
   /** What the ball is made of (balls.ts). Steel is the tuned reference: every trait is 1 for it. */
   kind: BallKind = BALLS.steel;
 
-  constructor(tracks: Track | Track[] | { all: Track[]; junctions?: Junction[] }, material: MaterialProfile, tune: Partial<BallTuning> = {}) {
+  constructor(tracks: Track | Track[] | { all: Track[]; junctions?: Junction[]; pits?: { gutter: number; s0: number; route: number }[] }, material: MaterialProfile, tune: Partial<BallTuning> = {}) {
     this.tune = { ...DEFAULT_TUNING, ...tune };
     this.material = material;
     if (tracks instanceof Track) this.tracks = [tracks];
     else if (Array.isArray(tracks)) this.tracks = tracks;
-    else { this.tracks = tracks.all; this.junctions = tracks.junctions ?? []; }
+    else { this.tracks = tracks.all; this.junctions = tracks.junctions ?? []; this.pits = tracks.pits ?? []; }
     this.projs = this.tracks.map((t) => new TrackProjector(t));
     this.track = this.tracks[0];
     this.proj = this.projs[0];
@@ -561,7 +563,7 @@ export class BallPhysics {
       // Propulsion (never braking): fades out approaching the level's cap speed
       const lvl = Math.max(0, Math.min(2, input.driveLevel | 0));
       const vf = this.v.dot(Tt);
-      const fade = Math.max(0, Math.min(1, (tu.driveCap[lvl] * this.turboMul() - vf) / 6));
+      const fade = Math.max(0, Math.min(1, (Math.min(tu.driveCap[lvl] * this.turboMul(), this.lowCap()) - vf) / 6));
       const da = tu.driveAccel[lvl] * fade;
       if (da > 0) {
         acc.addScaledVector(Tt, da * 0.3);
@@ -635,6 +637,9 @@ export class BallPhysics {
         const ff = Math.max(0, Math.min(1, (this.flowTarget - vf) / 6)) * Math.min(1, this.flowTime);
         acc.addScaledVector(pr.T, 9 * ff);
       }
+      // (v21) a lower level's slow current: fall a level and you ride it at its pace
+      const capL = this.lowCap();
+      if (vf > capL) acc.addScaledVector(pr.T, -Math.min(30, (vf - capL) * 1.5));
     }
 
     // ---- Chain lift: a coaster lift hill hauls you up at a steady speed ----
@@ -673,7 +678,7 @@ export class BallPhysics {
         // TURBO!
         this.turboArmed = false; this.pushCombo = 0; this.turboCharge = 0;
         this.turboTime = tu.turboDuration;
-        const dv = 14;
+        const dv = 14 * this.pushRoom(fwd);
         this.v.addScaledVector(fwd, dv);
         this.w.addScaledVector(new Vector3().copy(n).cross(fwd), dv / r);
         this.emit('TURBO_START', 1, dv);
@@ -681,7 +686,7 @@ export class BallPhysics {
         this.pushCombo = Math.min(3, this.pushCombo + 1);
         this.comboTimer = 6;
         // each swipe in a combo shoves a little harder
-        const dv = (4 + 5 * Math.min(1, input.push)) * (1 + 0.2 * (this.pushCombo - 1));
+        const dv = (4 + 5 * Math.min(1, input.push)) * (1 + 0.2 * (this.pushCombo - 1)) * this.pushRoom(fwd);
         this.v.addScaledVector(fwd, dv);
         this.w.addScaledVector(new Vector3().copy(n).cross(fwd), dv / r);
         this.emit('PUSH', Math.min(1, input.push), dv);
@@ -948,9 +953,46 @@ export class BallPhysics {
     return best;
   }
 
+  /**
+   * (v21) The top speed down on a pitfall's lower route (Infinity anywhere else). It's a
+   * slow current, and that's the price of falling: pushes, the booster and drive don't
+   * carry you past it, and turbo and FLOW lift it only a little. It opens up toward the
+   * merge (and is gone where the lower route shares its hollow with the gutter it rejoins,
+   * where a ball on either may be counted on either), so you roll back up into the race.
+   */
+  lowCap(): number {
+    const c = this.track.layout.speedCap;
+    if (!c) return Infinity;
+    const k = Math.max(0, Math.min(1, (this.track.length - this.proj.s - PIT.junction - 20) / 60));
+    return k <= 0 ? Infinity : (c * (1 + 0.2 * (this.turboMul() - 1))) / k;
+  }
+
+  /** How much a push can still add here (1, or less up against a lower route's slow current). */
+  private pushRoom(fwd: Vector3) {
+    const c = this.lowCap();
+    return c === Infinity ? 1 : Math.max(0, Math.min(1, (c - this.v.dot(fwd)) / 8));
+  }
+
+  /** Is gutter `k` at `s` in a shared hollow (a split or a merge) with gutter `o`? */
+  private inJunction(k: number, s: number, o: number) {
+    for (const j of this.junctions) {
+      if (j.a === k && j.b === o && s >= j.aS[0] && s <= j.aS[1]) return true;
+      if (j.b === k && j.a === o && s >= j.bS[0] && s <= j.bS[1]) return true;
+    }
+    return false;
+  }
+
   private selectTrack() {
     const x = this.p.x, y = this.p.y, z = this.p.z;
     if (this.tracks.length === 1) { this.proj.project(x, y, z); return; }
+    // (v21) coming up to a pitfall: aim the lower route's projector at its start, so it's
+    // found the moment you drop in (it may never have been near the ball before, and on a
+    // winding course a stale guess can lock onto the wrong stretch of it)
+    for (const p of this.pits) {
+      if (p.gutter !== this.activeIndex) continue;
+      const d = p.s0 - this.proj.s;
+      if (d > 0 && d < 80 && Math.abs(this.projs[p.route].along) > 3) this.projs[p.route].reset(0);
+    }
     let best = this.activeIndex, bestD = Infinity;
     for (let i = 0; i < this.tracks.length; i++) {
       const pr = this.projs[i];
@@ -963,6 +1005,13 @@ export class BallPhysics {
       if (this.tracks[i].isGap(pr.s) && Math.abs(pr.x) < this.tracks[i].halfWidthAt(pr.s) + 1.5 && pr.y > -8 && pr.y < 25) d = Math.min(d, 0.5);
       // being inside a track's hollow beats being merely near its outside
       if (this.tracks[i].channelDepthLocal(pr.s, pr.x, pr.y) < -0.05) d += 4;
+      // (v21) high above an open gutter's rim you're not in it yet: a ball floating in
+      // the middle of a pipe over a pitfall's lower route belongs to the pipe until it
+      // has dropped below the pipe (then the pipe's outside counts against it)
+      else if (this.tracks[i].tubeAt(pr.s) < 0.5) {
+        const [wl, wr] = this.tracks[i].wallsAt(pr.s), rim = Math.max(wl, wr) + this.tune.radius;
+        if (pr.y > rim) d += pr.y - rim;
+      }
       if (i === this.activeIndex) d -= 0.3;
       if (d < bestD) { bestD = d; best = i; }
     }
@@ -1163,7 +1212,7 @@ export class BallPhysics {
           if (fwd.lengthSq() > 1e-6) {
             fwd.normalize();
             const vf = this.v.dot(fwd);
-            const fade = Math.max(0, Math.min(1, (tu.magnetBoostCap * this.turboMul() - vf) / 8));
+            const fade = Math.max(0, Math.min(1, (Math.min(tu.magnetBoostCap * this.turboMul(), this.lowCap()) - vf) / 8));
             acc.addScaledVector(fwd, tu.magnetBoostAccel * fade);
             // spin the ball up to match, so it keeps rolling rather than skidding
             this.w.addScaledVector(sA8.copy(nn).cross(fwd), (tu.magnetBoostAccel * fade * dt) / this.tune.radius);
@@ -1322,12 +1371,21 @@ export class BallPhysics {
     if (this.netLift || this.recalling) return;
     const tr = this.track, pr = this.proj;
     if (Math.abs(pr.along) > 3 || pr.s < 0 || pr.s > tr.length) return;
-    if (tr.tubeAt(pr.s) > 0.5) return;
+    // (a pipe holds the ball itself, except over a pitfall's break in it: there the lid
+    // is the pipe's own top, so a jump carries you into the far mouth, never over it)
+    if (tr.tubeAt(pr.s) > 0.5 && !tr.isGap(pr.s)) return;
     // in a shared hollow (a fork or a merge) or inside another gutter: let it pass
+    // (not merely high above an open one, like a pitfall's lower route under a break)
     for (let i = 0; i < this.tracks.length; i++) {
       if (i === this.activeIndex) continue;
-      const p2 = this.projs[i];
-      if (Math.abs(p2.along) < 3 && this.tracks[i].channelDepthLocal(p2.s, p2.x, p2.y) > -0.6 && Math.abs(p2.x) < this.tracks[i].halfWidthAt(p2.s) + 2) return;
+      const p2 = this.projs[i], t2 = this.tracks[i];
+      if (Math.abs(p2.along) < 3 && t2.channelDepthLocal(p2.s, p2.x, p2.y) > -0.6 && Math.abs(p2.x) < t2.halfWidthAt(p2.s) + 2) {
+        if (t2.tubeAt(p2.s) < 0.5) { const [a2, b2] = t2.wallsAt(p2.s); if (p2.y > Math.max(a2, b2) + this.tune.radius + 0.5) continue; }
+        // a pitfall's lower route runs close beside and below the gutter above it: you only
+        // ever go between them by falling through the break, or where they merge
+        if ((t2.layout.follow || tr.layout.follow) && !this.inJunction(this.activeIndex, pr.s, i)) continue;
+        return;
+      }
     }
     const r = this.tune.radius;
     const prof = tr.profileAt(pr.s), W = prof.a + prof.rc;
@@ -1343,7 +1401,28 @@ export class BallPhysics {
     // arc it was built for.
     const lidOver: number = BallPhysics.LID.over;
     let afterTube = false;
-    if (pr.y > prof.H - r - 6) {
+    // (...except coming up to a pipe or a covered tunnel: there the lid comes down with
+    // the walls, so the ball goes in through the mouth, not over it)
+    let entering = false;
+    for (let d = 0; d <= 60 && !entering; d += 6) if (tr.tubeAt(pr.s + d) > 0.05 || tr.isTunnel(pr.s + d)) entering = true;
+    // (v21) ...and if it's up above the rim with a pipe or a covered tunnel coming (flung off
+    // a tall wall, say), a firm pull brings it down and in, so it goes in through the mouth
+    // and never lands on top of the pipe
+    let closing = false;
+    for (let d = 0; d <= 110 && !closing; d += 10) if (tr.tubeAt(pr.s + d) > 0.05 || tr.isTunnel(pr.s + d)) closing = true;
+    if (closing && !tr.inPitZone(pr.s) && tr.tubeAt(pr.s) < 0.3 && !tr.isTunnel(pr.s)) {
+      const [cl, cr] = tr.wallsAt(pr.s);
+      const up = pr.y - (Math.max(cl, cr) - this.tune.radius);
+      if (up > 0) {
+        const vu0 = this.v.dot(pr.U);
+        this.v.addScaledVector(pr.U, -(this.tune.gravity * 3 * Math.min(up, 6) + 4 * Math.max(0, vu0)) * dt);
+        const prof0 = tr.profileAt(pr.s), W0 = prof0.a + prof0.rc;
+        const out = Math.abs(pr.x) - (W0 - this.tune.radius - 1.5), vx0 = this.v.dot(pr.R) * Math.sign(pr.x);
+        if (out > 0) this.v.addScaledVector(pr.R, -Math.sign(pr.x) * (this.tune.gravity * 3 * Math.min(out, 3) + 4 * Math.max(0, vx0)) * dt);
+        this.contained = 'guide';
+      }
+    }
+    if (pr.y > prof.H - r - 6 && !entering) {
       // (a built-up wall tapering away: each side's rim is the highest it's been over
       // the last stretch you covered, so the lid never shoves you down out of a wall ride)
       const look = Math.min(90, 10 + this.v.length() * 0.7);
@@ -1357,7 +1436,8 @@ export class BallPhysics {
     const lift = curl > 0 ? W * Math.sin(curl * Math.PI / 2) : 0;
     const u = Math.max(0, Math.min(1, (pr.x + W) / (2 * W)));
     const rim = wl + (wr - wl) * u + lift;
-    const cap = tr.isTunnel(pr.s) ? prof.H - r - 0.02 : rim - r + lidOver; // (the ball's centre, with its top at the rim)
+    // (the ball's centre, with its top at the rim; over a pitfall in the open, a little higher, so a jump gets its arc)
+    const cap = tr.isTunnel(pr.s) ? prof.H - r - 0.02 : rim - r + lidOver + (curl < 0.5 && tr.inPitZone(pr.s) ? PIT.lidLift : 0);
     let moved = false;
     if (afterTube) {
       // back toward the gutter: down toward the wall top and in toward the middle,

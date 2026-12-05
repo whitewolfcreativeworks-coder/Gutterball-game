@@ -14,7 +14,7 @@ import { ORBS, type OrbScore } from './orbs';
  * on some worlds one ball has the edge, which is the point of picking one.
  */
 export const PAR: Record<string, number> = {
-  wood: 115, concrete: 85, metal: 100, ice: 100, water: 95, glass: 105,
+  wood: 120, concrete: 85, metal: 100, ice: 100, water: 95, glass: 105,
   rubber: 90, sand: 90, mud: 80, stone: 70, grating: 90, snow: 100,
 };
 

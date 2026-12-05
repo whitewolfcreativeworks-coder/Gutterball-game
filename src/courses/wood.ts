@@ -1,4 +1,4 @@
-import type { CourseLayout, Segment } from '../track/track';
+import type { CourseLayout } from '../track/track';
 import { skyLines } from './skyLines';
 import { berm, funnelBowl, gullyJump, liftHill, pipeCorner, rollers, tabletop, tubeRun, vertWall } from './elements';
 
@@ -11,35 +11,13 @@ import { berm, funnelBowl, gullyJump, liftHill, pipeCorner, rollers, tabletop, t
  * take the HIGH ROAD — an elevated gutter above the launch ramp that swings
  * out on its own route and drops you back into the main gutter.
  */
-/**
- * The Underburrow's shape from its fitted numbers (tools/pit-solve.test.ts):
- * [catch pitch, out pitch, swing (deg), back pitch, climb length, climb pitch,
- * swing length scale, turn-in (deg), turn-in pitch]. A catch gutter under the
- * pit, a swing out to the left and back to parallel, a climb back up to the
- * main pipe's height off to its side, then a gentle turn in from the side to
- * merge, the way the pipe splits do.
- */
-export function UNDERBURROW(p: number[]): Segment[] {
-  const [p0, p1, y1, p2, L3, p3, k, y4, p4] = p;
-  return [
-    { len: 95, pitch: p0, label: 'underCatch', fx: { flow: -1 } },
-    { len: 70 * k, yaw: y1, pitch: p1, tube: true, warp: 30, label: 'underIn', fx: { twist: 1.5 } },
-    { len: 70 * k, yaw: -y1, pitch: p2, tube: true, warp: 30, fx: { twist: -1.5, flow: -1 } },
-    { len: L3, pitch: p3, tube: true, warp: 30, label: 'underClimb', fx: { pulse: 1 } },
-    { len: 70, yaw: -y4, pitch: p4, tube: true, warp: 30, fx: { twist: -1 } },
-    { len: 70, yaw: y4, pitch: -4.04, tube: true, fx: { pulse: 1 } },
-  ];
-}
-
 export const WOOD_COURSE: CourseLayout = {
   id: 'wood',
   name: 'Timberline Run',
   checkpointEvery: 190,
   segments: [
-    // LAUNCH TUBE: you start inside a pipe. It splits almost at once:
-    // stay in the dark for THE PLUNGE, or hold LEFT for DAYBREAK, which bursts
-    // out into daylight and dives back in (same solved geometry as the Burrow,
-    // mirrored). Then the pipe opens onto the first big drop.
+    // LAUNCH TUBE: you start inside a pipe and dive down THE PLUNGE (with the
+    // first pitfall in it: the Root Cellar). Then the pipe opens onto the first big drop.
     { len: 24, pitch: -3, tube: true, label: 'start', fx: { flow: -0.5 } },
     { len: 40, pitch: -12, tube: true, label: 'launchDrop', fx: { flow: -1.5, twist: 1 } },
     { len: 30, pitch: -12, tube: true, label: 'launchSplit', fx: { pulse: 1 } },
@@ -95,20 +73,14 @@ export const WOOD_COURSE: CourseLayout = {
     { len: 14, pitch: -12, gap: true, shift: 1.2, label: 'gap2' },
     { len: 35, pitch: -9, label: 'landing2' },
     // THE BURROW: the gutter's walls curl over and close into a full pipe.
-    // Roll all the way round inside it. Halfway down the pipe splits: stay in
-    // the dark (left) or break right for the SKYLIGHT, which bursts out into an
-    // open gutter in daylight and dives back into the pipe further down.
+    // Roll all the way round inside it. Halfway down it breaks off: jump the
+    // pit or drop into the Underburrow.
     // THE BIG FORK: drift left for the Ridge Route (its own ride to its own finish)
     { len: 360, pitch: -7, label: 'woodFork', fx: { flow: 1 } },
     { len: 30, pitch: -7, label: 'burrowIn', fx: { flow: -1 } },
     { len: 45, pitch: -12, tube: true, label: 'burrow', fx: { twist: 1.5, flow: -1.5 } },
     { len: 30, pitch: -12, tube: true, label: 'burrowSplit', fx: { pulse: 1 } },
-    // (v21) THE PIT: the pipe breaks off for 45 m and carries on beyond it a little
-    // higher. JUMP in the last second before the break and you sail into the far end
-    // and stay on the fast line; miss it and you drop into the Underburrow below.
-    { len: 40, pitch: -13.4, tube: true, label: 'pitApproach', fx: { flow: -2, pulse: 1 } },
-    { len: 45, pitch: -6.9, tube: true, gap: true, label: 'pit', fx: { pulse: 1.5 } },
-    { len: 68, pitch: -13.4, tube: true, label: 'darkLine', fx: { flow: -2.5, twist: -1 } },
+    { len: 153, pitch: -13.4, tube: true, label: 'darkLine', fx: { flow: -2.5, twist: -1 } },
     { len: 142, pitch: -6.3, tube: true, label: 'darkRun', fx: { twist: 2, pulse: 0.5 } },
     { len: 45, pitch: -4.04, tube: true, label: 'burrowMerge', fx: { pulse: 1 } },
     { len: 30, pitch: -7, tube: true },
@@ -177,14 +149,13 @@ export const WOOD_COURSE: CourseLayout = {
   ],
   hints: [
     { at: 'start', s: 0, text: 'Swipe up to launch — swipe again to push' },
-    { at: 'launchDrop', s: 4, text: 'The pipe splits! Hold LEFT hard for Daybreak' },
-    { at: 'plunge', s: 20, text: 'The Plunge' },
+    { at: 'launchDrop', s: 10, text: 'The Plunge' },
     { at: 'firstDrop', s: 4, text: 'Hold on!' },
     { at: 'spiral', s: 0, text: 'Spiral tube!' },
     { at: 'hill1', s: 20, text: 'Airtime!' },
     { at: 'firstTurn', s: 10, text: 'Tilt to steer through the bank' },
-    { at: 'barrier', s: 0, text: 'Barrier — go around, or tilt the top toward you to JUMP' },
-    { at: 'slalom', s: 0, text: 'Weave between the posts' },
+    { at: 'barrier', s: 0, text: 'Barrier — go around, or tilt the top toward you to JUMP', obstacle: true },
+    { at: 'slalom', s: 0, text: 'Weave between the posts', obstacle: true },
     { at: 'kicker', s: -14, text: 'Gap! JUMP' },
     { at: 'bridge', s: 5, text: 'Covered bridge' },
     { at: 'steepDrop', s: 2, text: 'Big drop — hold the MAGNET to boost' },
@@ -195,11 +166,10 @@ export const WOOD_COURSE: CourseLayout = {
     { at: 'woodFork', s: 0, text: 'THE BIG FORK: drift LEFT for the Ridge Route, stay for the Burrow' },
     { at: 'burrowIn', s: 0, text: 'The Burrow — the walls close over you' },
     { at: 'burrowIn', s: 22, text: 'Steer hard to roll up the wall and over the top' },
-    { at: 'pitApproach', s: -40, text: 'PITFALL AHEAD — JUMP to stay on the fast line!' },
-    { at: 'darkLine', s: 10, text: 'The Dark Line' },
-    { at: 'millSweep', s: 0, text: 'The Sawmill: a pipe corner. Fast enough and you go over the top' },
+    { at: 'darkLine', s: 90, text: 'The Dark Line' },
+    { at: 'millSweep', s: -60, text: 'The Sawmill: a pipe corner. Fast enough and you go over the top' },
     { at: 'flume', s: 0, text: 'Log flume' },
-    { at: 'logs', s: 0, text: 'Log pile: time the sliding log' },
+    { at: 'logs', s: 0, text: 'Log pile: time the sliding log', obstacle: true },
     { at: 'woodVert', s: 0, text: 'Vert wall: ride it up and drop back in' },
     { at: 'funnel', s: 0, text: 'Sawdust funnel' },
     { at: 'shed', s: 0, text: 'Drying shed' },
@@ -210,45 +180,23 @@ export const WOOD_COURSE: CourseLayout = {
     { at: 'finale', s: 0, text: 'Final run' },
     { at: 'finish', s: 15, text: 'Finish!' },
   ],
+  // (v21) PITFALLS: jump the break or drop a level (see PitSpec in src/track/track.ts)
+  // Five on the main line, and the Foxhole has one of its own, down to a third level.
+  // (Each lower route swings out and climbs back in on a straight, level stretch: see PIT.)
+  pits: [
+    { id: 'rootCellar', name: 'The Root Cellar', at: 'plunge', s: 60, span: 345, side: -1 },
+    { id: 'hollowLog', name: 'The Hollow Log', at: 'forkRun', s: 0, span: 350, side: 1 },
+    // the long one: the Foxhole runs under the fork straight and the Burrow, and it has a
+    // pit of its own, down to the third level
+    {
+      id: 'foxhole', name: 'The Foxhole', at: 'woodFork', s: 110, span: 760, side: 1,
+      pits: [{ id: 'underburrow', name: 'The Underburrow', at: 'catch', s: 160, span: 330, side: 1 }],
+    },
+    { id: 'millrace', name: 'The Millrace', at: 'millSweep', s: 10, span: 345, side: 1 },
+    { id: 'sawpit', name: 'The Sawpit', at: 'logs', s: 35, span: 345, side: -1 },
+  ],
   signs: [{ at: 'woodFork', s: -30, text: '◀ RIDGE ROUTE' }, { at: 'camels', s: -30, text: '◀ TREETOP LINE' }],
   branches: [
-    {
-      id: 'daybreak',
-      name: 'Daybreak',
-      at: 'launchSplit',
-      s: 4,
-      offset: [0, 0],
-      junction: 63,              // the launch pipe splits in two here...
-      rejoin: { at: 'launchMerge', s: 45 }, // ...and the two pipes merge back here
-      // (the Skylight's solved layout, mirrored left: lands exactly back on the main pipe)
-      segments: [
-        { len: 70, yaw: 31.3, pitch: -4.8, tube: true, warp: 34, label: 'dayIn', fx: { twist: 1.5 } },
-        { len: 60, yaw: -31.3, pitch: -6.1, tube: true, warp: 34, fx: { flow: -1.5 } },
-        { len: 29.3, pitch: -6, label: 'dayOpen', fx: { flow: 1 } },
-        { len: 16, pitch: 6, openSky: true, label: 'dayKick', fx: { pulse: 1 } },
-        { len: 20, pitch: -13.8, openSky: true, fx: { flow: -1 } },
-        { len: 65.8, yaw: -25.6, bank: -25, pitch: -10.2, label: 'daySwing', fx: { twist: -1 } },
-        { len: 89.8, yaw: 25.6, bank: 0, pitch: -21.8, tube: true, label: 'dayDive', fx: { flow: -2.5 } },
-        { len: 30, pitch: -4.04, tube: true, fx: { pulse: 1 } },
-      ],
-      hints: [],
-    },
-    // (v21) THE UNDERBURROW: miss the pit's jump and you drop into this. An open
-    // catch gutter 11 m below the pit, then a winding pipe, longer than the main
-    // line (that's the price), that climbs back and merges in where the Skylight
-    // used to. (Layout fitted by tools/pit-solve.test.ts to land on the main pipe.)
-    {
-      id: 'underburrow',
-      name: 'The Underburrow',
-      at: 'pit',
-      s: -4,
-      offset: [0, -11],
-      mergeOnly: true,
-      junction: 63,
-      rejoin: { at: 'burrowMerge', s: 45 },
-      segments: UNDERBURROW([-25.59, -5.98, 23.42, 1.06, 10.06, 6.01, 0.5, 11.54, 1.72]),
-      hints: [{ at: 'underCatch', s: 10, text: 'Down to the Underburrow: the long way round' }],
-    },
     // (The HIGH ROAD, an elevated gutter you jumped up into off the launch ramp, is parked:
     // the lid keeps the ball on the track now, so there's no jumping up to it.)
     // RIDGE ROUTE: up on the open ridgeline instead of down the Burrow, all the way to its own finish
@@ -278,7 +226,7 @@ export const WOOD_COURSE: CourseLayout = {
       hints: [
         { at: 'alongside', s: 0, text: 'RIDGE ROUTE: the high road to the finish' },
         { at: 'ridgeRollers', s: 0, text: 'Pump the rollers' },
-        { at: 'ridgeLogs', s: 0, text: 'Rolling logs!' },
+        { at: 'ridgeLogs', s: 0, text: 'Rolling logs!', obstacle: true },
         { at: 'ridgeVert', s: 0, text: 'Vert wall' },
         { at: 'ridgeBowl', s: 0, text: 'The ridge bowl' },
       ],

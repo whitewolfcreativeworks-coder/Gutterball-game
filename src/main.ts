@@ -873,7 +873,7 @@ entitlements.onChange(() => { if (screen === 'menu') renderMenu(); });
     const at = Number(q.get('at'));
     if (q.get('auto') === '1') game.setAuto(true);
     if (q.get('insane') === '1') game.setInsane(true);
-    if (at > 0) setTimeout(() => { game.skipIntro(); game.launch(); game.run?.ball.placeAt(at, Number(q.get('v') ?? 18), 0, Number(q.get('branch') ?? 0)); game.camera.snap(); }, 700);
+    if (at > 0) setTimeout(() => { game.skipIntro(); game.launch(); game.run?.place(at, Number(q.get('v') ?? 18), 0, Number(q.get('branch') ?? 0)); game.camera.snap(); }, 700);
   }
   else if (q.get('preview')) openDetail(courseById(q.get('preview')!));
   else if (q.get('screen') === 'adroom') { renderAdRoom(); show('adroom'); adLoop(); }
