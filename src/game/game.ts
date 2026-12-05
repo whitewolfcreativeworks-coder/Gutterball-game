@@ -19,6 +19,8 @@ import { FogExp2, Color } from 'three';
 import { FRACTAL_THEMES } from '../render/fractal';
 import { BallView } from '../render/ballView';
 import { GhostView } from '../render/ghostView';
+import { OrbView } from '../render/orbView';
+import { ORBS } from './orbs';
 import { GhostRecorder, ghostPos, type GhostRun } from './ghost';
 import { ChaseCamera } from '../render/chaseCamera';
 import { SpeedEffects } from '../render/speedFx';
@@ -49,6 +51,8 @@ export interface GameCallbacks {
 export interface HudState {
   speedKmh: number; progress: number; time: number; magnetEnergy: number; magnetActive: boolean; pushCombo: number; turboArmed: boolean; turboActive: boolean;
   driveLevel: number; falls: number; phase: RunPhase; airborne: boolean; mode: GameMode;
+  /** (v20) The orbs: points, multiplier, streak, flow meter (0..1), FLOW left (0..1 of its length; 0 = off), caught and missed so far. */
+  orbs: { points: number; mult: number; streak: number; meter: number; flow: number; caught: number; missed: number };
 }
 
 /**
@@ -221,6 +225,9 @@ export class Game {
     this.scene.add(this.ballView.group);
     this.ghostView = new GhostView(this.run.ball.tune.radius);
     this.scene.add(this.ghostView.group);
+    this.orbView = new OrbView(this.courseGeo, this.material.id, this.renderer);
+    this.scene.add(this.orbView.group);
+    this.audio.endFlow();
     this.scene.add(this.lineAhead.mesh, this.lineBehind.mesh);
     this.predBall = undefined; this.pred = null; this.predPts = []; this.trailPts = []; this.fallsSeen = 0; this.autoUsed = false;
     this.applyTuning();
@@ -290,6 +297,7 @@ export class Game {
     if (!keepGhost && this.lastRun) this.ghost = this.lastRun;
     this.camera.cam.fov = 80; this.camera.cam.updateProjectionMatrix();
     this.run.reset();
+    this.audio.endFlow();
     this.hintIndex = 0; this.routeHint.clear();
     this.camera.snap();
     this.input.driveLevel = 1;
@@ -332,6 +340,9 @@ export class Game {
       if (e.type === 'TRIGGER_PAD') { this.camera.punch(3); if (this.mode === 'play') this.cb.onHint?.('HOLOGRAMS! ROLL THROUGH THEM FOR A BOOST'); }
       if (e.type === 'HOLO_BOOST') { this.camera.punch(10); this.camera.shake = Math.max(this.camera.shake, 0.3 * this.speedFx); }
       if (e.type === 'TURBO_START') { this.camera.punch(16); this.camera.shake = Math.max(this.camera.shake, 0.6 * this.speedFx); }
+      // (v20) the orbs
+      if (e.type === 'ORB' && this.run) this.orbView?.caught(e.source, this.run.ball.v);
+      if (e.type === 'FLOW_START') { this.camera.punch(14); this.camera.shake = Math.max(this.camera.shake, 0.4 * this.speedFx); if (this.mode === 'play') this.cb.onHint?.('FLOW!'); }
     }
   }
   private dtLast = 1 / 60;
@@ -346,6 +357,7 @@ export class Game {
   replay: GhostRun | null = null;
   private replayT = 0;
   private ghostView?: GhostView;
+  private orbView?: OrbView;
   private ghostP = new Vector3();
   /** Race a saved run as the ghost. */
   raceGhost(g: GhostRun) { this.ghost = g; this.ghostOn = true; this.restart(true); }
@@ -386,7 +398,7 @@ export class Game {
   /** 1 = real time; dips during insane-speed flips (slow-mo). */
   timeScale = 1;
   private uwLook = new Vector3();
-  private fxFlowK = 0; private fxTwist = 0; private fxPush = 0;
+  private fxFlowK = 0; private fxTwist = 0; private fxPush = 0; private fxFlow = 0;
   setInsane(on: boolean) {
     this.insane = on;
     if (on && !this.auto) this.setAuto(true);
@@ -517,6 +529,7 @@ export class Game {
     this.ghostRec.reset();
   }
   private static padHintShown = false;
+  private static orbHintShown = false;
 
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
@@ -593,6 +606,11 @@ export class Game {
     if (b.boosting && !this.paused) this.camera.punch(7 * this.speedFx); // booster widens the view
     else this.audio.quiet();
     this.showHints(b.activeIndex === 0 ? b.mainProj.s : b.proj.s, b.activeIndex);
+    // (v20) the first orbs of the session get a word
+    if (this.mode === 'play' && !Game.orbHintShown && this.run.phase === 'running' && !this.auto) {
+      const tl = b.track.orbs, k = tl ? tl.aheadOf(b.proj.s, 140) : -1;
+      if (tl && k >= 0 && tl.s[k] - b.proj.s > 40) { Game.orbHintShown = true; this.cb.onHint?.('CATCH THE ORBS · KEEP THE STREAK · FILL THE METER FOR FLOW'); }
+    }
     // the first trigger pad of the session gets a pointer
     if (this.mode === 'play' && !Game.padHintShown) {
       const tr = b.track;
@@ -606,6 +624,7 @@ export class Game {
       }
     }
     this.ballView.update(b, dt, this.time);
+    this.orbView?.update(this.paused ? 0 : dt, this.time, this.camera.cam, this.renderer.domElement.height, b.flowTime > 0, b.p);
     if (this.trackGroup) updateMovingObstacles(this.trackGroup, this.track);
     this.branchGroups.forEach((g, k) => updateMovingObstacles(g, this.courseGeo!.branches[k]));
     const fx = this.trackGroup?.userData.fx;
@@ -627,7 +646,9 @@ export class Game {
         fx.uFxNow.value[0] = this.fxTwist; fx.uFxNow.value[1] = this.fxPush;
       }
       fx.uFxBallDark.value = this.ballView.darkness;
-      fx.uFxIntensity.value = this.fractalLevel * (this.trackGroup!.userData.fxStrength ?? 0.6) * (b.turboTime > 0 ? 1.3 : 1);
+      // (turbo lifts the fractals; FLOW sends them wild)
+      this.fxFlow += ((b.flowTime > 0 ? 1 : 0) - this.fxFlow) * Math.min(1, dt * 3);
+      fx.uFxIntensity.value = this.fractalLevel * (this.trackGroup!.userData.fxStrength ?? 0.6) * (b.turboTime > 0 ? 1.3 : 1) * (1 + 0.9 * this.fxFlow);
       fx.uFxSpeed.value += (Math.min(1, b.v.length() / 30) - fx.uFxSpeed.value) * Math.min(1, dt * 3);
       for (const bg of this.branchGroups) {
         const f2 = bg.userData.fx;
@@ -686,6 +707,7 @@ export class Game {
       speedKmh: b.v.length() * 3.6, progress: this.run.progress, time: this.run.time, magnetEnergy: b.magnetEnergy,
       magnetActive: b.magnetActive, pushCombo: b.pushCombo, turboArmed: b.turboArmed, turboActive: b.turboTime > 0, driveLevel: this.mode === 'play' ? this.input.driveLevel : input.driveLevel, falls: this.run.falls,
       phase: this.run.phase, airborne: b.airborne, mode: this.mode,
+      orbs: { points: this.run.orbs.points, mult: this.run.orbs.mult, streak: this.run.orbs.streak, meter: this.run.orbs.meter, flow: Math.min(1, b.flowTime / ORBS.flowSeconds), caught: this.run.orbs.caught, missed: this.run.orbs.missed },
     });
     void Vector3;
   };

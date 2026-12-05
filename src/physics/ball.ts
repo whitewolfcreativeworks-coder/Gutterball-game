@@ -165,6 +165,9 @@ export class BallPhysics {
   turboArmed = false;
   turboArmTimer = 0;      // window to fire once armed
   turboTime = 0;          // seconds of turbo remaining
+  /** (v20) Seconds of FLOW left (a full orb meter, game/orbs.ts), and the speed it carries you up to. */
+  flowTime = 0;
+  flowTarget = 0;
   material: MaterialProfile;
 
   // Contact state
@@ -284,10 +287,30 @@ export class BallPhysics {
     this.steerSmooth = 0;
     this.brakeLeft = 0; this.sinceBrake = 99;
     this.pushCombo = 0; this.comboTimer = 0; this.turboCharge = 0; this.turboArmed = false; this.turboTime = 0;
+    this.flowTime = 0;
   }
 
-  /** Top-speed multiplier: 2x during turbo, easing back over its last second. */
-  turboMul() { return 1 + Math.min(1, this.turboTime); }
+  /**
+   * Top-speed multiplier: 2x during turbo, easing back over its last second;
+   * FLOW adds 40% (both at once tops out at 2.2x).
+   */
+  turboMul() { return Math.min(2.2, 1 + Math.min(1, this.turboTime) + 0.4 * Math.min(1, this.flowTime)); }
+
+  /**
+   * FLOW (v20): the orb meter is full. For `seconds` the ball surges about 40%
+   * faster than it was going (at least 10 m/s more, at most 28), every top
+   * speed rises to let it, and the booster refills. A reward: no control is
+   * taken away, and it eases off over its last second.
+   */
+  startFlow(seconds: number) {
+    const v0 = Math.max(0, this.v.dot(this.proj.T));
+    if (this.flowTime <= 0) {
+      this.flowTarget = Math.min(140, Math.max(v0 * 1.4, v0 + 10), v0 + 28);
+      if (this.contact && v0 > 0) this.v.addScaledVector(this.proj.T, 4);
+      this.emit('FLOW_START', 1, v0);
+    }
+    this.flowTime = Math.max(this.flowTime, seconds);
+  }
 
   private emit(type: SensoryEvent['type'], intensity: number, magnitude?: number, source?: string, sharpness?: number) {
     this.events.push({ type, t: this.t, intensity: Math.max(0, Math.min(1, intensity)), magnitude, source, material: this.material.id, ball: this.kind.id, sharpness });
@@ -594,9 +617,14 @@ export class BallPhysics {
         acc.addScaledVector(pr.T, -(vf - tu.gutterCruise * turboK) * 0.9);
       }
       // turbo drives you on toward double cruising speed in the open too
-      if (turboK > 1 && tk <= 0.3) {
+      if (this.turboTime > 0 && tk <= 0.3) {
         const tf = Math.max(0, Math.min(1, (tu.gutterCruise * turboK - vf) / 10));
         acc.addScaledVector(pr.T, 16 * tf * (turboK - 1));
+      }
+      // FLOW carries you up to its own surge speed (anywhere: open gutter or pipe)
+      if (this.flowTime > 0 && this.sinceContact < 0.1) {
+        const ff = Math.max(0, Math.min(1, (this.flowTarget - vf) / 6)) * Math.min(1, this.flowTime);
+        acc.addScaledVector(pr.T, 9 * ff);
       }
     }
 
@@ -625,6 +653,11 @@ export class BallPhysics {
     if (this.comboTimer <= 0 && !this.turboArmed) { this.pushCombo = 0; this.turboCharge = 0; }
     if (this.turboArmed) { this.turboArmTimer -= dt; if (this.turboArmTimer <= 0) { this.turboArmed = false; this.pushCombo = 0; this.turboCharge = 0; } }
     if (this.turboTime > 0) { this.turboTime -= dt; if (this.turboTime <= 0) { this.turboTime = 0; this.emit('TURBO_END', 1); } }
+    if (this.flowTime > 0) {
+      this.flowTime -= dt;
+      this.magnetEnergy = Math.min(1, this.magnetEnergy + 0.5 * dt);
+      if (this.flowTime <= 0) { this.flowTime = 0; this.emit('FLOW_END', 1); }
+    }
     if (input.push && input.push > 0 && grounded && this.pushTimer <= 0) {
       const fwd = tmpA.copy(Tt);
       if (this.turboArmed) {
@@ -1468,6 +1501,7 @@ export class BallPhysics {
       pushCombo: this.pushCombo,
       turboArmed: this.turboArmed,
       turboActive: this.turboTime > 0,
+      flowActive: this.flowTime > 0,
       submersion: this.submersion,
       inTunnel: this.inTunnel,
       lateral: pr.x,

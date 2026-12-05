@@ -150,6 +150,9 @@ export class HapticEngine {
         case 'WATER_ENTRY': this.fire(30, 0.6, 2); break;
         case 'HOLO_BOOST': this.fire(30, 0.8, 2); break;
         case 'LIFT_CLACK': this.fire(6, 0.35, 1); break;
+        // (v20) the orbs: a light, crisp tick per orb (a touch firmer on a big multiplier), a swell into FLOW
+        case 'ORB': this.fire(5 + 3 * e.intensity, 0.35 + 0.3 * e.intensity, 1); break;
+        case 'FLOW_START': this.fire(60, 1, 3); break;
       }
     }
     // Continuous rolling texture -> sparse micro-pulses (never continuous buzz)

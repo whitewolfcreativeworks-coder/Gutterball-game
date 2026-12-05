@@ -279,3 +279,37 @@ select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.08); b
 @keyframes splash-in { from { transform: scale(0.92); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .splash img { animation: none; } }
 .logo-icon { width: 0.78em; height: 0.78em; border-radius: 22%; vertical-align: -0.05em; margin-right: 0.14em; box-shadow: 0 4px 18px rgba(0,0,0,0.5); }
+
+/* ---------- (v20) The orbs: HUD, stars ---------- */
+.orbhud { position: absolute; top: calc(var(--safe-t) + 56px); right: 14px; display: none; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none; --orb: #ffcf3a; --orb-deep: rgba(255,207,58,0.55); }
+.orbhud.cyan { --orb: #6ff4ff; --orb-deep: rgba(111,244,255,0.55); }
+.orbrow { display: flex; align-items: center; gap: 8px; }
+.orbdot { width: 13px; height: 13px; border-radius: 50%; background: radial-gradient(circle at 38% 35%, #fff 0 22%, var(--orb) 50%, transparent 72%); box-shadow: 0 0 12px var(--orb); }
+.opts { font-weight: 800; font-size: 24px; letter-spacing: -0.02em; text-shadow: 0 2px 12px rgba(0,0,0,0.65); font-variant-numeric: tabular-nums; }
+.omult { font: 900 13px var(--mono); padding: 3px 8px; border-radius: 999px; background: rgba(0,0,0,0.42); color: var(--ink-dim); border: 1px solid rgba(255,255,255,0.18); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.omult.hot { background: var(--orb); color: #1c1400; border-color: transparent; box-shadow: 0 0 16px var(--orb-deep); }
+.omult.pop { animation: multpop .35s cubic-bezier(.2,1.6,.4,1); }
+@keyframes multpop { from { transform: scale(1.6); } to { transform: scale(1); } }
+.flowbar { width: 124px; height: 7px; border-radius: 4px; background: rgba(0,0,0,0.42); overflow: hidden; border: 1px solid rgba(255,255,255,0.16); }
+.flowbar i { display: block; height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, var(--orb), #ff4fd8); transition: width .12s linear; }
+.orbhud.flow .flowbar i { background: linear-gradient(90deg, #ff4fd8, #fff); box-shadow: 0 0 14px #ff4fd8; }
+.flowtag { font: 900 12px var(--mono); letter-spacing: 0.24em; color: #ff9fea; opacity: 0; text-shadow: 0 0 10px #ff4fd8, 0 1px 6px rgba(0,0,0,0.6); transition: opacity .2s; }
+.orbhud.flow .flowtag { opacity: 1; animation: flowpulse .45s ease-in-out infinite alternate; }
+@keyframes flowpulse { from { transform: scale(1); } to { transform: scale(1.12); } }
+:root[data-screen=mini] .opts { font-size: 20px; }
+:root[data-screen=mini] .flowbar { width: 100px; }
+
+.stars { display: inline-flex; gap: 1px; margin-left: 4px; vertical-align: -1px; }
+.stars i { font-style: normal; font-size: 12px; color: rgba(255,255,255,0.22); }
+.stars i.on { color: #ffcf3a; text-shadow: 0 0 8px rgba(255,207,58,0.6); }
+.world .stars { margin: 2px 0 0; }
+.starrow { display: flex; gap: 10px; justify-content: center; margin: 18px 0 8px; }
+.star { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 104px; font-family: var(--mono); font-size: 12px; color: var(--ink-faint); }
+.star i { font-style: normal; font-size: 44px; line-height: 1; color: rgba(255,255,255,0.14); }
+.star.on { color: var(--ink); }
+.star.on i { color: #ffcf3a; text-shadow: 0 0 18px rgba(255,207,58,0.65); animation: starin .5s cubic-bezier(.2,1.5,.4,1) both; animation-delay: inherit; }
+.star.fresh i { color: #fff2b0; }
+.star span { text-align: center; line-height: 1.3; }
+.star small { display: block; font-size: 10px; color: var(--ink-faint); }
+@keyframes starin { from { transform: scale(0.2) rotate(-40deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.results .stats { flex-wrap: wrap; row-gap: 14px; }

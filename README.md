@@ -30,7 +30,8 @@ Debug URL parameters: `?play=wood`, `?preview=ice`, `?screen=adroom`, `?quality=
 ## Build & test
 
 ```bash
-npm test           # 72 unit tests: physics, track frames, accounting, entitlements, every course completable
+npm test           # ~200 unit tests: physics, track frames, orbs and stars, accounting, entitlements, every course completable
+npm run orb-lines  # re-record the orb racing lines (after changing a course's shape or the ball's physics)
 npm run typecheck
 npm run build      # static site in dist/ (relative paths; host anywhere)
 npm run smoke      # headless Chrome run with screenshots in screenshots/ (needs Chrome; set CHROME=path)
@@ -38,6 +39,7 @@ npm run smoke      # headless Chrome run with screenshots in screenshots/ (needs
 
 ## What's inside
 
+- **The game (v20)** — strings of orbs mark a racing line down every gutter (recorded from a reference ride, so they're always where a ball can really be); a streak multiplier, a flow meter that sets off FLOW, and three stars per course for each ball. → [docs/DESIGN.md](docs/DESIGN.md)
 - **Physics** — analytic gutter SDF (no triangle seams to snag on), turtle-integrated track frames that survive loops without twist, a 240 Hz rigid sphere with Coulomb friction coupling spin and slide. → [docs/PHYSICS.md](docs/PHYSICS.md)
 - **Physical sensory engine** — one event stream (`ROLLING_CONTACT`, `COLLISION_IMPACT`, `MAGNETIC_CAPTURE`, …) drives procedural Web Audio synthesis and haptics. → [docs/SENSORY.md](docs/SENSORY.md)
 - **Twelve worlds** — Wood (free) plus eleven hand-composed courses, each with its own course style (see docs/WORLD_MATH.md), wall mathematics and material profile: friction, rolling resistance, bounce, fluid/granular models, acoustics and haptic texture.

@@ -311,7 +311,8 @@ export class AudioEngine {
     const tc = 0.03; // ~30 ms smoothing to avoid zipper noise
     const sp = st.speed;
     const sp01 = Math.min(1, sp / 28);
-    this.box?.setIntensity(sp / 55);
+    this.box?.setIntensity(sp / 55 + (st.flowActive ? 0.5 : 0));
+    if (!st.flowActive && this.flowPad) this.flow(false); // (a reset or a restart ends FLOW too)
     const load = Math.max(0, Math.min(2.5, st.normalAccel / 9.81));
     const loadF = Math.sqrt(load);
     const contact = st.contact ? 1 : 0;
@@ -431,6 +432,11 @@ export class AudioEngine {
       case 'DOUBLE_JUMP': this.sweep(420, 1100, 0.16, 0.08, 'triangle'); this.sweep(840, 2200, 0.12, 0.03, 'sine'); break;
       case 'WATER_ENTRY': this.splash(e.intensity); break;
       case 'WATER_EXIT': this.splash(0.3); break;
+      // (v20) the orbs
+      case 'ORB': this.orb(e.magnitude ?? 1, e.intensity); break;
+      case 'ORB_MISS': this.sweep(520, 260, 0.22, 0.05, 'triangle'); break;
+      case 'FLOW_START': this.flow(true); break;
+      case 'FLOW_END': this.flow(false); break;
     }
     void st;
   }
@@ -742,6 +748,57 @@ export class AudioEngine {
       const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = freq * mul;
       const g = c.createGain(); g.gain.setValueAtTime(amp * a, t); g.gain.exponentialRampToValueAtTime(0.0005, t + d);
       o.connect(g); this.send(g, 0.6); o.start(t); o.stop(t + d + 0.05);
+    }
+  }
+  /**
+   * (v20) An orb: a short glassy pling that climbs a major pentatonic scale as
+   * the streak grows (two octaves, then round again), brighter on a bigger
+   * multiplier. Pentatonic, so a fast string of them is always a tune.
+   */
+  private orbT = 0;
+  private orb(streak: number, mult01: number) {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime;
+    if (t - this.orbT < 0.035) return; // (two in one frame: one pling)
+    this.orbT = t;
+    const deg = [0, 2, 4, 7, 9], k = (streak - 1) % 10;
+    const f = 1046.5 * Math.pow(2, (deg[k % 5] + 12 * Math.floor(k / 5)) / 12);
+    for (const [mul, a, d] of [[1, 1, 0.32], [2, 0.3 + 0.4 * mult01, 0.16], [3.01, 0.12 * mult01, 0.1]] as const) {
+      const o = c.createOscillator(); o.type = 'sine'; o.frequency.value = f * mul;
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.075 * a, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0004, t + d);
+      o.connect(g); this.send(g, 0.45); o.start(t); o.stop(t + d + 0.03);
+    }
+  }
+  /**
+   * (v20) FLOW: a rising swell into a warm, shimmering pad that holds while
+   * FLOW lasts, then lets go.
+   */
+  private flowPad?: { g: GainNode; o: OscillatorNode[] };
+  /** Let go of the FLOW pad at once (a new course, a restart). */
+  endFlow() {
+    if (!this.ctx || !this.flowPad) return;
+    const p = this.flowPad, t = this.ctx.currentTime; this.flowPad = undefined;
+    p.g.gain.cancelScheduledValues(t); p.g.gain.setTargetAtTime(0.0001, t, 0.05);
+    p.o.forEach((x) => x.stop(t + 0.4));
+  }
+  private flow(on: boolean) {
+    if (!this.ctx) return;
+    const c = this.ctx, t = c.currentTime;
+    if (on) {
+      this.whoosh(0.9);
+      this.sweep(220, 1760, 0.6, 0.09, 'triangle'); this.sweep(110, 440, 0.7, 0.08, 'sine');
+      [0, 90, 180].forEach((ms, i) => setTimeout(() => this.chime([1568, 1975.5, 2349.3][i], 0.08), ms));
+      if (this.flowPad) return;
+      const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.8);
+      const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(2600, t + 1.5); f.Q.value = 2;
+      const o = [261.6, 392, 523.3, 524.8].map((fr) => { const x = c.createOscillator(); x.type = 'sawtooth'; x.frequency.value = fr; x.connect(f); x.start(t); return x; });
+      f.connect(g); this.send(g, 0.8);
+      this.flowPad = { g, o };
+    } else if (this.flowPad) {
+      const p = this.flowPad; this.flowPad = undefined;
+      p.g.gain.cancelScheduledValues(t); p.g.gain.setTargetAtTime(0.0001, t, 0.25);
+      p.o.forEach((x) => x.stop(t + 1.5));
+      this.sweep(1200, 300, 0.5, 0.05, 'triangle');
     }
   }
   /** A big bell: long inharmonic ring. */

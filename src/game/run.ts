@@ -3,6 +3,7 @@ import { BALLS, type BallKind } from '../physics/balls';
 import type { MaterialProfile } from '../physics/materials';
 import { Course, Track, NET } from '../track/track';
 import type { SensoryEvent } from '../core/events';
+import { ORBS, OrbScore, flowFill } from './orbs';
 
 export type RunPhase = 'ready' | 'running' | 'finished' | 'respawning';
 
@@ -39,6 +40,11 @@ export class Run {
   private acc = 0;
   pendingEvents: SensoryEvent[] = [];
   onPhase?: (p: RunPhase) => void;
+  /** (v20) This run's orbs: caught, missed, the streak and multiplier, points, the flow meter. */
+  readonly orbs = new OrbScore();
+  private orbTrack = -1;
+  /** A full orb meter sets off FLOW (off for the reference rides that record the orb lines). */
+  flowOn = true;
 
   readonly track: Track;   // the main course (checkpoints, finish)
   readonly course: Course;
@@ -55,7 +61,8 @@ export class Run {
     this.time = 0;
     this.falls = 0;
     this.checkpointIndex = 0;
-    for (const tr of this.course.all) tr.resetHolograms();
+    for (const tr of this.course.all) { tr.resetHolograms(); tr.orbs?.reset(); }
+    this.orbs.reset(); this.orbTrack = -1;
     this.ball.placeAt(this.track.checkpoints[0], 0);
     this.lastGood = { track: 0, s: this.track.checkpoints[0], v: 0 };
   }
@@ -106,6 +113,7 @@ export class Run {
       steps++;
       if (this.phase === 'running') this.time += this.fixedDt;
       this.rules();
+      if (this.phase === 'running' && !this.ball.recalling) this.collectOrbs();
       if ((this.phase as RunPhase) === 'respawning') break;
     }
     void jumpEdge;
@@ -199,6 +207,45 @@ export class Run {
     // (braked to a stop on purpose is not stuck: a swipe up rolls you on)
     if (b.v.length() < 0.6 && b.sinceBrake > 6) this.stuckTimer += this.fixedDt; else this.stuckTimer = 0;
     if (this.stuckTimer > 1.5) { this.stuckTimer = 0; this.fail(); }
+  }
+
+  /**
+   * THE ORBS (game/orbs.ts): catch the ones you roll through, count the ones
+   * you've passed by, keep the streak, multiplier, points and flow meter.
+   */
+  private collectOrbs() {
+    const b = this.ball, trail = b.track.orbs;
+    if (!trail || !trail.n) return;
+    const s = b.proj.s, sc = this.orbs;
+    if (b.activeIndex !== this.orbTrack) {
+      // onto another gutter (a split or a merge): the orbs behind you on it were never on your route
+      this.orbTrack = b.activeIndex;
+      trail.next = Math.max(trail.next, trail.firstFrom(s - 3));
+    }
+    const R = b.flowTime > 0 ? ORBS.flowCatchR : ORBS.catchR;
+    // passed by without catching: the streak breaks
+    while (trail.next < trail.n && trail.s[trail.next] < s - 3) {
+      const k = trail.next++;
+      if (trail.taken[k]) continue;
+      trail.missed[k] = 1; sc.missed++;
+      if (sc.streak >= 3) this.pendingEvents.push({ type: 'ORB_MISS', t: this.time, intensity: Math.min(1, sc.streak / 20), magnitude: sc.streak });
+      sc.streak = 0; sc.mult = 1;
+    }
+    for (let k = trail.next; k < trail.n && trail.s[k] < s + R + 1; k++) {
+      if (trail.taken[k]) continue;
+      const dx = trail.pos[k * 3] - b.p.x, dy = trail.pos[k * 3 + 1] - b.p.y, dz = trail.pos[k * 3 + 2] - b.p.z;
+      if (dx * dx + dy * dy + dz * dz > R * R) continue;
+      trail.taken[k] = 1; sc.caught++; sc.streak++;
+      sc.bestStreak = Math.max(sc.bestStreak, sc.streak);
+      sc.mult = Math.min(ORBS.multMax, 1 + Math.floor(sc.streak / ORBS.multEvery));
+      sc.points += ORBS.points * sc.mult;
+      this.pendingEvents.push({ type: 'ORB', t: this.time, intensity: sc.mult / ORBS.multMax, magnitude: sc.streak, source: `${b.activeIndex}:${k}` }); // (source: which gutter and orb, for the burst)
+      if (b.flowTime > 0) b.flowTime = Math.min(ORBS.flowMaxSeconds, b.flowTime + ORBS.flowExtend);
+      else {
+        sc.meter += flowFill(sc.mult);
+        if (sc.meter >= 1 && this.flowOn) { sc.meter = 0; sc.flows++; b.startFlow(ORBS.flowSeconds); }
+      }
+    }
   }
 
   /** Lost the ball off the course: the tractor beam hauls it back in, a little past where it left, slower. */

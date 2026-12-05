@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { Vector3 } from 'three';
-import { Course } from '../src/track/track';
+import { Course, GAME } from '../src/track/track';
 import { BallPhysics } from '../src/physics/ball';
 import { MATERIALS } from '../src/physics/materials';
 import { Run } from '../src/game/run';
@@ -11,6 +11,7 @@ const wood = CATALOG.find((c) => c.id === 'wood')!;
 
 describe('trigger pads and hologram obstacles', () => {
   it('every world has trigger pads ahead of its obstacle stretches', () => {
+    GAME.obstacles = true; onTestFinished(() => { GAME.obstacles = false; }); // (obstacles are off in the game for now; this is about them)
     for (const c of CATALOG) {
       const course = new Course(c.layout());
       const pads = course.all.reduce((a, t) => a + t.pads.length, 0);
@@ -41,6 +42,7 @@ describe('trigger pads and hologram obstacles', () => {
   }
 
   it('rolling over a pad lights it and turns the next obstacles into holograms, with no physical effect', () => {
+    GAME.obstacles = true; onTestFinished(() => { GAME.obstacles = false; }); // (obstacles are off in the game for now; this is about them)
     const a = rideOverPad(new Course(wood.layout()), false);
     expect(a.evs).toContain('TRIGGER_PAD');
     expect(a.tr.padHit[0]).toBe(1);
@@ -65,6 +67,7 @@ describe('trigger pads and hologram obstacles', () => {
   }
 
   it('a solid obstacle stops you; its hologram lets you through with a speed boost', () => {
+    GAME.obstacles = true; onTestFinished(() => { GAME.obstacles = false; }); // (obstacles are off in the game for now; this is about them)
     const solid = hitObstacle(false);
     expect(solid.evs.some((e) => e.type === 'COLLISION_IMPACT' && e.source === 'obstacle')).toBe(true);
     const holo = hitObstacle(true);
@@ -77,6 +80,7 @@ describe('trigger pads and hologram obstacles', () => {
   });
 
   it('a new run brings the obstacles back solid', () => {
+    GAME.obstacles = true; onTestFinished(() => { GAME.obstacles = false; }); // (obstacles are off in the game for now; this is about them)
     const course = new Course(wood.layout());
     const run = new Run(course.main, MATERIALS.wood);
     const tr = run.course.main;

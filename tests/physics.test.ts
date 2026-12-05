@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { Track, CourseLayout } from '../src/track/track';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { Track, CourseLayout, GAME } from '../src/track/track';
 import { BallPhysics, BallInput } from '../src/physics/ball';
 import { MATERIALS } from '../src/physics/materials';
 import { funnelBowl, run, vertWall } from '../src/courses/elements';
@@ -182,7 +182,7 @@ describe('ball physics', () => {
     b.v.addScaledVector(b.proj.R, 45); // slam sideways at 45 m/s
     let maxX = 0;
     sim(b, 1.5, idle, () => { maxX = Math.max(maxX, Math.abs(b.proj.x)); });
-    expect(maxX).toBeLessThan(halfWidth(tr.profile));
+    expect(maxX).toBeLessThan(tr.halfWidthAt(30));
   });
 
   it('emits seam crossings on wood at the joint spacing', () => {
@@ -409,6 +409,7 @@ describe('built-up corners', () => {
   });
 
   it('a moving obstacle slides across and shoves the ball aside', () => {
+    GAME.obstacles = true; onTestFinished(() => { GAME.obstacles = false; }); // (obstacles are off in the game for now; this is about them)
     const tr = new Track({ id: 't', name: 't', segments: [{ len: 80, pitch: 0 }],
       obstacles: [{ s: 30, x: 0, ls: 2.1, w: 3.6, h: 1.7, move: { amp: 2.5, period: 2, phase: Math.PI / 2 } }], hints: [] } as any);
     expect(tr.obstacleX(tr.obstacles[0], 0)).toBeCloseTo(2.5);

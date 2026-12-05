@@ -27,6 +27,8 @@ Legend: ✅ done & verified here · 🟡 done, not verifiable in this environmen
 
 | Eleven hand-composed courses, each with its own course style (bobsleigh, duelling looper, Apollonian loop cascade, wild-mouse stack, dive coaster, ski jump, river run, dune terrain, crack delta, rebound labyrinth, storm drain), from an element library; 3-way and 2-way splits with automatic junctions and rejoins | ✅ | tests: every world completes; every branch rides back onto the main course; self-intersection scan |
 
+| **v20 — the game:** orbs along a recorded racing line on every gutter, streak multiplier, flow meter and FLOW, three stars per course and ball, wider open gutter, obstacles switched off | ✅ | tests/orbs.test.ts (every course laid, catching, streak, FLOW, restart, routes, stars, AUTO earns the orbs star); tools/orb-lab.test.ts; screenshots. Design: [DESIGN.md](DESIGN.md). Orb sounds and haptic ticks 🟡 not heard/felt here. |
+
 ## Objective B — commercial foundation
 
 | Item | Status |

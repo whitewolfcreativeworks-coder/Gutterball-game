@@ -1,5 +1,17 @@
 import { Quaternion, Vector3 } from 'three';
 import { DEFAULT_PROFILE, GutterProfile, shellSDF, channelDepth } from './profile';
+import { layOrbs, type OrbTrail } from '../game/orbs';
+import { recordedLine } from '../game/orbLines';
+
+/**
+ * Game-wide switches. (v20, founder 2026-12-04: "get rid of the obstacles for
+ * now until they make more sense" ... "widen out the gutter, having more room to
+ * traverse back and forth is more fun".) Flip obstacles back on to bring every
+ * course's blocks, posts, sliders and their trigger pads back; tests that are
+ * about obstacles switch them on for themselves. `orbs`: the strings of orbs
+ * to catch along the racing line (game/orbs.ts).
+ */
+export const GAME = { obstacles: false, openWiden: 4.4 / 2.8, orbs: true, recordedOrbLines: true };
 
 /**
  * Track construction by "turtle" integration.
@@ -189,6 +201,8 @@ export class Track {
   readonly checkpoints: number[];
   readonly segmentStarts: { s: number; label?: string }[] = [];
   readonly layout: CourseLayout;
+  /** (v20) The orbs to catch on this gutter (laid by its Course; null for a bare Track). */
+  orbs: OrbTrail | null = null;
 
   constructor(layout: CourseLayout) {
     this.layout = { ...layout, segments: applyFlowLimits(layout.segments) };
@@ -234,6 +248,12 @@ export class Track {
         this.widen[i] = a / c;
       }
     }
+    // (v20) THE WIDER GUTTER: the open gutter's floor is GAME.openWiden times the
+    // profile's (8.8 m across instead of 5.6: room to carve, and room for three
+    // balls). It narrows smoothly into every pipe as the walls curl closed, so the
+    // pipes and their solved junctions keep exactly the shape they had.
+    // (a funnel bowl that's already wider than that keeps its own designed width)
+    if (GAME.openWiden !== 1) for (let i = 0; i < this.n; i++) this.widen[i] = Math.max(this.widen[i], this.openWidenAt(i));
     this.raiseCornerWalls();
     // blend fractal motion across ~16 m so sections morph into each other
     {
@@ -253,7 +273,9 @@ export class Track {
     };
     // every obstacle drifts at least a little, side to side and very slowly, so a
     // ball can never sit wedged against one (sliders keep their own motion)
-    this.obstacles = layout.obstacles.map((o, k) => ({
+    // (v20) Obstacles are switched off for now (GAME.obstacles): the courses keep
+    // their obstacle data, and the trigger pads go with them.
+    this.obstacles = (GAME.obstacles ? layout.obstacles : []).map((o, k) => ({
       ...o, s: base(o.at) + o.s, y: o.y ?? 0, kind: o.kind ?? 'block',
       move: o.move ?? { amp: 0.35, period: 9 + (k % 5) * 1.3, phase: k * 1.7 },
     }));
@@ -302,7 +324,7 @@ export class Track {
         if (c < 15 || c - len < prevEnd + 10) return false;
         for (let q = c - len; q <= c + len; q += this.ds) {
           const i = this.idx(q);
-          if (this.tubeK[i] > 0 || this.tunnel[i] || this.gap[i] || this.widen[i] > 1.001 || this.isSteepOrInverted(q)) return false;
+          if (this.tubeK[i] > 0 || this.tunnel[i] || this.gap[i] || this.widen[i] > this.openWidenAt(i) + 0.001 || this.isSteepOrInverted(q)) return false;
           const wall = side > 0 ? this.wallR[i] : this.wallL[i];
           if (wall < y + tall / 2 + 0.3) return false;
         }
@@ -476,6 +498,8 @@ export class Track {
   }
 
   /** The cross-section at arc length s (wider in funnel bowls). */
+  /** (v20) The open gutter's standing width factor at sample i (1 inside pipes). */
+  openWidenAt(i: number): number { return 1 + (GAME.openWiden - 1) * (1 - this.tubeK[i]); }
   profileAt(s: number): GutterProfile {
     const w = this.widenAt(s);
     if (w < 1.0005) return this.profile;
@@ -955,6 +979,12 @@ export class Course {
     }
     this.all = [this.main, ...this.branches];
     this.fitNets();
+    // (v20) the orbs, clear of every split and merge
+    if (GAME.orbs) this.all.forEach((t, k) => {
+      const ex: [number, number][] = [];
+      for (const j of this.junctions) { if (j.a === k) ex.push(j.aS); if (j.b === k) ex.push(j.bS); }
+      t.orbs = layOrbs(t, ex, k + 1, 1.15, GAME.recordedOrbLines ? recordedLine(this.main.layout.id, t) : null);
+    });
   }
 }
 

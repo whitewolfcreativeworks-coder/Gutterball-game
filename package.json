@@ -2,7 +2,7 @@
   "name": "gutterball",
   "version": "0.1.0",
   "private": true,
-  "description": "Gutterball — mobile-first 3D physics rolling-ball adventure.",
+  "description": "Gutterball \u2014 mobile-first 3D physics rolling-ball adventure.",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
@@ -10,7 +10,8 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "orb-lines": "vitest run --config tools/vitest.config.ts orb-lines"
   },
   "repository": {
     "type": "git",

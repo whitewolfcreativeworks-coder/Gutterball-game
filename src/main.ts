@@ -14,6 +14,8 @@ import { COMMERCE_CONFIG } from './commerce/config';
 import { MATERIALS } from './physics/materials';
 import type { RunPhase } from './game/run';
 import { GhostStore, MAX_SAVED } from './game/ghost';
+import { PAR, bestPoints, saveBestPoints, saveStars, savedStars, starBits, starCount, starsFor } from './game/stars';
+import { ORBS } from './game/orbs';
 const ghostStore = new GhostStore();
 
 // ---------------------------------------------------------------------------
@@ -85,6 +87,11 @@ function fmtTime(t: number) {
   const m = Math.floor(t / 60), s = t - m * 60;
   return `${m}:${s.toFixed(1).padStart(4, '0')}`;
 }
+/** (v20) Stars earned on a course with the ball you've picked: ★★☆. */
+function starLine(courseId: string) {
+  const b = savedStars(courseId, game.ballId);
+  return `<span class="stars" aria-label="${starCount(b)} of 3 stars">${[1, 2, 4].map((m) => `<i class="${b & m ? 'on' : ''}">★</i>`).join('')}</span>`;
+}
 function ownedBadge(c: CourseEntry) {
   if (c.free) return '<span class="badge free">FREE</span>';
   if (entitlements.isEntitled(c.id)) return '<span class="badge owned">OWNED · SIM</span>';
@@ -133,7 +140,7 @@ function renderMenu() {
     <div class="tag">A physical world you can hold in your hands</div>
     <div class="menu-spacer"></div>
     <button class="hero-play" data-act="play" data-id="wood">
-      <div><span class="small">World 1 · Wood · Free forever</span><span class="big">${wood.name}</span><span class="small">${best ? 'Best ' + fmtTime(Number(best)) : 'Start here'}</span></div>
+      <div><span class="small">World 1 · Wood · Free forever</span><span class="big">${wood.name}</span><span class="small">${best ? 'Best ' + fmtTime(Number(best)) : 'Start here'} ${starLine('wood')}</span></div>
       <span class="go">▶</span>
     </button>
     ${ballPicker()}
@@ -145,6 +152,7 @@ function renderMenu() {
           <span class="num">${String(i + 1).padStart(2, '0')}</span>
           <span class="wname">${c.world}</span>
           <span class="wtag">${c.tagline}</span>
+          ${starLine(c.id)}
           ${ownedBadge(c)}
         </button>`).join('')}
     </div>
@@ -170,6 +178,7 @@ hud.innerHTML = `
   <div class="musicdock"><button class="musicbtn" data-act="musicMenu" aria-label="Music">♪</button><div class="musicmenu"></div></div>
   <div class="launch"><div class="arrow">↑</div><div class="txt">Swipe up to launch</div><div class="sub2"></div><button class="ghostbtn" data-act="ghostToggle" style="display:none"></button></div>
   <div class="replaytag" style="display:none">▶ REPLAY</div>
+  <div class="orbhud"><div class="orbrow"><span class="orbdot"></span><b class="opts">0</b><span class="omult">×1</span></div><div class="flowbar"><i></i></div><div class="flowtag">FLOW</div></div>
 
   <div class="bottom">
     <div><div class="speed">0<small>KM/H</small></div><div class="combo"><i></i><i></i><i></i><span class="turbo"></span></div></div>
@@ -290,6 +299,22 @@ game.cb.onHud = (s: HudState) => {
     if (has) { gb.textContent = `👻 Ghost ${fmtTime(game.ghost!.time)} · ${game.ghostOn ? 'ON' : 'OFF'}`; gb.classList.toggle('off', !game.ghostOn); }
     $('.replaytag', hud).style.display = game.replay ? 'block' : 'none';
   }
+  {
+    // (v20) the orbs: points, multiplier, the flow meter (or what's left of FLOW)
+    const oh = $('.orbhud', hud), o = s.orbs;
+    const show = s.mode === 'play' && !game.replay && s.phase !== 'ready' && !game.intro;
+    oh.style.display = show ? 'flex' : 'none';
+    if (show) {
+      $('.opts', oh).textContent = o.points.toLocaleString();
+      const m = $('.omult', oh);
+      const mt = `×${o.mult}`;
+      if (m.textContent !== mt) { m.textContent = mt; m.classList.toggle('hot', o.mult > 1); if (o.mult > 1) { m.classList.remove('pop'); void (m as HTMLElement).offsetWidth; m.classList.add('pop'); } }
+      ($('.flowbar i', oh) as HTMLElement).style.width = `${Math.round((o.flow > 0 ? o.flow : o.meter) * 100)}%`;
+      oh.classList.toggle('flow', o.flow > 0);
+      const warm = ['wood', 'sand', 'stone', 'grating', 'mud'].includes(game.course?.id ?? '');
+      oh.classList.toggle('cyan', warm);
+    }
+  }
   $('.pausebtn', hud).style.display = s.mode === 'play' ? 'grid' : 'none';
   $('.skipbtn', hud).style.display = s.mode === 'play' && s.phase === 'finished' && screen === 'hud' ? 'block' : 'none';
   $('.bottom', hud).style.opacity = s.mode === 'play' ? (s.phase === 'finished' || game.intro ? '0' : '1') : '0.7'; // the finish contraption plays clean
@@ -338,15 +363,30 @@ function showResults(bonus = 0, kind = '') {
   const isBest = !auto && t < prev;
   if (isBest) localStorage.setItem(key, String(t));
   const bestLine = auto ? `Auto Ball run · not counted${Number.isFinite(prev) ? ' · your best ' + fmtTime(prev) : ''}` : isBest ? 'New personal best' : 'Best ' + fmtTime(prev);
+  // (v20) the stars and the orbs
+  const o = game.run.orbs, cid = game.course.id;
+  const sr = starsFor(cid, true, t, o);
+  const [had, now] = auto ? [savedStars(cid, game.ballId), savedStars(cid, game.ballId)] : saveStars(cid, game.ballId, starBits(sr));
+  const ptsBest = !auto && saveBestPoints(cid, game.ballId, o.points);
+  const prevPts = bestPoints(cid, game.ballId);
+  const star = (on: boolean, fresh: boolean, label: string, i: number) => `<div class="star ${on ? 'on' : ''} ${fresh ? 'fresh' : ''}" style="animation-delay:${0.15 + i * 0.35}s"><i>★</i><span>${label}</span></div>`;
+  const bit = (m: number) => !auto && !!(now & m) && !(had & m);
   results.innerHTML = `
     <div class="lbl">${game.course.name} · ${BALLS[game.ballId].name.toLowerCase()} ball · complete</div>
     <div class="big">${fmtTime(t)}</div>
     <div class="lbl" style="color:${isBest ? 'var(--wood)' : auto ? '#7fe6ff' : 'var(--ink-faint)'}">${bestLine}</div>
-    <div class="stats"><div><b>${game.run.falls}</b>falls</div><div><b>${(game.track!.length / 1000).toFixed(2)} km</b>distance</div>${kind === 'plinko' ? `<div><b>${bonus.toLocaleString()}</b>Plinko</div>` : ''}</div>
+    <div class="starrow">
+      ${star(sr.finish, bit(1), 'Finish', 0)}
+      ${star(sr.orbs, bit(2), `${Math.round(sr.share * 100)}% orbs<small>${Math.round(ORBS.starShare * 100)}% for the star</small>`, 1)}
+      ${star(sr.time, bit(4), `${fmtTime(t)}<small>target ${fmtTime(PAR[cid] ?? 0)}</small>`, 2)}
+    </div>
+    ${auto ? '' : `<div class="note" style="margin:0 0 4px">${starCount(now)} of 3 stars on this course with the ${BALLS[game.ballId].name.toLowerCase()} ball${now !== had ? ' · new!' : ''}</div>`}
+    <div class="stats"><div><b>${o.points.toLocaleString()}</b>${ptsBest ? 'points · best!' : `points${prevPts ? ' · best ' + prevPts.toLocaleString() : ''}`}</div><div><b>${o.caught}/${o.caught + o.missed}</b>orbs</div><div><b>×${Math.min(ORBS.multMax, 1 + Math.floor(o.bestStreak / ORBS.multEvery))}</b>best streak ${o.bestStreak}</div><div><b>${game.run.falls}</b>falls</div>${kind === 'plinko' ? `<div><b>${bonus.toLocaleString()}</b>Plinko</div>` : ''}</div>
     <div class="row"><button class="btn primary" data-act="restart">${auto ? 'Race the Auto Ball' : 'Run again' + (game.lastRun ? ' vs ghost' : '')}</button><button class="btn" data-act="menu">Menu</button></div>
     <div class="row" style="margin-top:10px">${savedRunButton()}<button class="btn" data-act="savedRuns">Saved runs (${ghostStore.list(game.course.id).length})</button></div>`;
   show('results');
 }
+(window as any).__gutterball.showResults = showResults; // (smoke tests: the results screen without riding a whole course)
 function savedRunButton() {
   const r = game.lastRun;
   if (!r || !game.course) return '';

@@ -33,7 +33,12 @@ export type SensoryEventType =
   | 'LIFT_CLACK'
   | 'TRIGGER_PAD'
   | 'HOLO_BOOST'
-  | 'NET_CATCH';
+  | 'NET_CATCH'
+  // (v20) the orbs: caught one (intensity: multiplier / 5, magnitude: the streak), broke a streak, FLOW
+  | 'ORB'
+  | 'ORB_MISS'
+  | 'FLOW_START'
+  | 'FLOW_END';
 
 export interface SensoryEvent {
   type: SensoryEventType;
@@ -71,6 +76,8 @@ export interface SensoryState {
   pushCombo?: number;       // swipes in the current combo (0..3)
   turboArmed?: boolean;     // combo + magnet hold done: the next flick fires turbo
   turboActive?: boolean;
+  /** (v20) FLOW is on (a full orb meter). */
+  flowActive?: boolean;
   submersion: number;       // 0..1
   inTunnel: boolean;
   lateral: number;          // ball x in gutter (m)

@@ -37,6 +37,12 @@ export class ProPilot {
   pace = 0.6;
   /** INSANE: flat out everywhere (the ball runs INSANE_TUNING); the beam and the net catch the rest. */
   insane = false;
+  /** (v20) Ride the orb line (catch the orbs) wherever there is one. */
+  chaseOrbs = true;
+  /** How it rides the orb line: aim this many seconds ahead, how hard it pulls onto the line and matches its drift. */
+  orbTune = { lead: 0.12, kP: 0.5, kD: 0.3, slew: 10, kY: 0.6, relax: 1 };
+  /** Recording the orb line (tools/orb-lines.test.ts): through the turns, hands off and let the ball ride. */
+  reference = false;
   // after a crash it rides carefully for a while (so one mistake never repeats)
   private lastP = new Vector3(NaN, 0, 0);
   private lastTrack = -1;
@@ -49,7 +55,7 @@ export class ProPilot {
     const c = new ProPilot();
     c.lastTargetX = this.lastTargetX; c.steerOut = this.steerOut; c.pushT = this.pushT; c.airT = this.airT; c.padK = this.padK; c.brakeT = this.brakeT;
     c.trick = this.trick; c.trickHold = this.trickHold;
-    c.lastP.copy(this.lastP); c.lastTrack = this.lastTrack; c.cautiousTo = this.cautiousTo; c.pace = this.pace; c.insane = this.insane;
+    c.lastP.copy(this.lastP); c.lastTrack = this.lastTrack; c.cautiousTo = this.cautiousTo; c.pace = this.pace; c.insane = this.insane; c.chaseOrbs = this.chaseOrbs; c.orbTune = this.orbTune; c.reference = this.reference;
     return c;
   }
 
@@ -186,7 +192,9 @@ export class ProPilot {
     }
     if (blocked(pr.x) >= 0 && blocked(pr.x) < speed * 0.3 && bestScore < 100) jump = true;
     // air over a crest: the gutter drops away ahead, nothing closed or solid coming up
-    if (!jump && !careful && (this.insane || (this.pace >= 0.5 && this.pace < 0.85)) && climb === 0 && ball.contact && this.airT <= 0 && speed > 24 && !tube && Math.abs(pr.x) < W * 0.4) {
+    // (not with orbs coming up: they're down on the track)
+    const orbsNear = this.chaseOrbs && (tr.orbs?.aheadOf(s, 40 + speed * 1.2) ?? -1) >= 0;
+    if (!jump && !careful && !orbsNear && (this.insane || (this.pace >= 0.5 && this.pace < 0.85)) && climb === 0 && ball.contact && this.airT <= 0 && speed > 24 && !tube && Math.abs(pr.x) < W * 0.4) {
       const i0 = tr.idx(s), i1 = tr.idx(s + 10);
       const dT = PP_TMP.set(tr.T[i1 * 3] - tr.T[i0 * 3], tr.T[i1 * 3 + 1] - tr.T[i0 * 3 + 1], tr.T[i1 * 3 + 2] - tr.T[i0 * 3 + 2]);
       const drop = dT.dot(pr.U);
@@ -270,12 +278,30 @@ export class ProPilot {
       // with speed and the damping leads: a smooth carve, not a twitch
       const kP = 0.55 / (1 + Math.max(0, speed - 25) / 45);
       steer = Math.max(-1, Math.min(1, (targetX - pr.x) * kP - vLat * (gapAhead ? 0.7 : 0.45)));
+      // (v20) THE ORBS: ride the orb line. It sits where the ball wants to be through
+      // every turn and drifts gently across the straights, so: aim a moment ahead, pull
+      // onto it, and match the way it's drifting (so the ball moves with the line, not after it).
+      const trail = tr.orbs;
+      if (this.chaseOrbs && trail && trail.n && !tube && !gapAhead && holoX === null && blocked(0) < 0 && ball.contact) {
+        const o = this.orbTune, ahead = s + Math.max(2, speed * o.lead);
+        const xT = trail.lineXAt(ahead), drift = (trail.lineXAt(ahead + 6) - trail.lineXAt(ahead - 6)) / 12;
+        steer = Math.max(-1, Math.min(1, (xT - pr.x) * o.kP + (drift * speed - vLat) * o.kD));
+        targetX = xT;
+        if (trail.isFree(ahead)) {
+          if (this.reference || this.orbTune.relax) steer = 0; // (recording: the turn carries the ball where it goes)
+          else {
+            // up a wall, the height is what you steer: lean toward the wall to ride higher, away to come down
+            const yT = trail.lineYAt(ahead), side = Math.sign(xT) || 1;
+            if (yT > 2 || pr.y > 2.5) steer = Math.max(-1, Math.min(1, side * ((yT - pr.y) * o.kY - ball.v.dot(pr.U) * 0.15)));
+          }
+        }
+      }
     }
     this.lastTargetX = targetX;
     // A rider's hands: the tilt eases toward what's wanted (quick, but never a
     // flick back and forth); a pad climb or a dodge still gets there in ~0.2 s.
     {
-      const rate = 6 * dt;
+      const rate = (this.chaseOrbs && tr.orbs?.n ? this.orbTune.slew : 6) * dt;
       if (climb !== 0) this.steerOut = steer; // (a pad climb is one firm lean, already smooth)
       else this.steerOut += Math.max(-rate, Math.min(rate, steer - this.steerOut));
       if (Math.abs(this.steerOut) < 0.04 && Math.abs(steer) < 0.04) this.steerOut = 0;
