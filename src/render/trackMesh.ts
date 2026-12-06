@@ -18,7 +18,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   const g = new Group();
   const vis = mat.visual;
   const maps = surfaceMaps(vis.surface, vis.tint);
-  const glass = vis.transparent && vis.surface === 'glass';
+  // (v25) a colony tube is never see-through: through a glass one you saw every other tube, the
+  // course's supports and the world outside, all sliding past each other
+  const glass = vis.transparent && vis.surface === 'glass' && !track.layout.guide;
   const surfaceMat = glass && quality === 'high'
     // REAL GLASS (three.js physical transmission): the world behind is refracted
     // through the gutter, tinted by its thickness, with bright fresnel edges,
@@ -33,7 +35,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     ? new MeshPhysicalMaterial({ color: vis.tint, roughness: vis.roughness, metalness: 0, transmission: 0.0, transparent: true, opacity: vis.opacity ?? 0.4, side: DoubleSide, normalMap: maps.normalMap, depthWrite: true, envMapIntensity: 0.35 })
     : new MeshStandardMaterial({
       map: maps.map, normalMap: maps.normalMap, roughnessMap: maps.roughnessMap, roughness: 1, metalness: vis.metalness,
-      transparent: !!vis.transparent && vis.surface !== 'grating', opacity: vis.opacity ?? 1,
+      transparent: !!vis.transparent && vis.surface !== 'grating' && !track.layout.guide, opacity: track.layout.guide ? 1 : vis.opacity ?? 1,
       alphaTest: maps.alphaMap ? 0.5 : 0, side: DoubleSide,
     });
   if (maps.alphaMap) (surfaceMat as MeshStandardMaterial).alphaMap = maps.alphaMap;
@@ -112,6 +114,34 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [], fxuvs: number[] = [], fxmodes: number[] = [];
   const shellPositions: number[] = [], shellNormals: number[] = [], shellUvs: number[] = [], shellIdx: number[] = [];
   const M = ringFor(0).length;
+  // (v25) WHERE TWO GUTTERS MEET, a clean cut: a triangle of this gutter's lining that's
+  // partly inside the other tube's hollow is cut along where it enters it (the crossing found
+  // on each edge by halving), not dropped or kept whole. The cut edge used to be a sawtooth of
+  // whole triangles, a ragged band of the other tube's colour. Founder: "big panels of colors".
+  const innerAttrs: [number[], number][] = [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4]];
+  const shellAttrs: [number[], number][] = [[shellPositions, 3], [shellNormals, 3], [shellUvs, 2]];
+  const clipTri = (attrs: [number[], number][], out: number[], a: number, b: number, c: number, s: number) => {
+    const pos = attrs[0][0], vs = [a, b, c];
+    const inside = vs.map((v) => carved(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], s));
+    if (!inside[0] && !inside[1] && !inside[2]) { out.push(a, b, c); return; }
+    if (inside[0] && inside[1] && inside[2]) return;
+    const poly: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const p = vs[k], q = vs[(k + 1) % 3], ip = inside[k], iq = inside[(k + 1) % 3];
+      if (!ip) poly.push(p);
+      if (ip === iq) continue;
+      let lo = 0, hi = 1;
+      for (let it = 0; it < 7; it++) {
+        const m = (lo + hi) / 2;
+        const x = pos[p * 3] + (pos[q * 3] - pos[p * 3]) * m, y = pos[p * 3 + 1] + (pos[q * 3 + 1] - pos[p * 3 + 1]) * m, z = pos[p * 3 + 2] + (pos[q * 3 + 2] - pos[p * 3 + 2]) * m;
+        if (carved(x, y, z, s) === ip) lo = m; else hi = m;
+      }
+      const t = (lo + hi) / 2, nv = pos.length / 3;
+      for (const [arr, w] of attrs) for (let j = 0; j < w; j++) arr.push(arr[p * w + j] + (arr[q * w + j] - arr[p * w + j]) * t);
+      poly.push(nv);
+    }
+    for (let k = 1; k + 1 < poly.length; k++) out.push(poly[0], poly[k], poly[k + 1]);
+  };
   let runStart = -1;
   const emitRun = (from: number, to: number, step: number, withShell = true) => {
     const baseS = positions.length / 3;
@@ -137,27 +167,18 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
       rows++;
     }
     const nShell = M - nInner;
-    const keep = (arr: number[], base: number, a: number, b: number, c: number, s: number) => {
-      if (!carve.length) return true;
-      const ia = (a - base) * 3, ib = (b - base) * 3, ic = (c - base) * 3;
-      const off = base * 3;
-      const cx = (arr[off + ia] + arr[off + ib] + arr[off + ic]) / 3;
-      const cy = (arr[off + ia + 1] + arr[off + ib + 1] + arr[off + ic + 1]) / 3;
-      const cz = (arr[off + ia + 2] + arr[off + ib + 2] + arr[off + ic + 2]) / 3;
-      return !carved(cx, cy, cz, s);
-    };
     for (let rI = 0; rI < rows - 1; rI++) {
       const sRow = (rowS[rI] + rowS[rI + 1]) / 2;
       const inCarve = carve.some((c) => sRow >= c.s0 - 1 && sRow <= c.s1 + 1);
       for (let k = 0; k < nInner - 1; k++) {
         const a = baseS + rI * nInner + k, b = a + 1, c = a + nInner, d = c + 1;
-        if (!inCarve || keep(positions, baseS, a, b, c, sRow)) indices.push(a, b, c);
-        if (!inCarve || keep(positions, baseS, b, d, c, sRow)) indices.push(b, d, c);
+        if (!inCarve) indices.push(a, b, c, b, d, c);
+        else { clipTri(innerAttrs, indices, a, b, c, sRow); clipTri(innerAttrs, indices, b, d, c, sRow); }
       }
       for (let k = 0; withShell && k < nShell - 1; k++) {
         const a = baseO + rI * nShell + k, b = a + 1, c = a + nShell, d = c + 1;
-        if (!inCarve || keep(shellPositions, baseO, a, b, c, sRow)) shellIdx.push(a, b, c);
-        if (!inCarve || keep(shellPositions, baseO, b, d, c, sRow)) shellIdx.push(b, d, c);
+        if (!inCarve) shellIdx.push(a, b, c, b, d, c);
+        else { clipTri(shellAttrs, shellIdx, a, b, c, sRow); clipTri(shellAttrs, shellIdx, b, d, c, sRow); }
       }
     }
   };
@@ -255,7 +276,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   { const sp = buildSplitRoofs(track, carve.map((c) => c.other).filter((o) => !allTracks || allTracks.indexOf(track) < allTracks.indexOf(o)), carve, shellMat); if (sp) g.add(sp); }
 
   // ---- Liquid surface (water world) ----
-  if (mat.medium === 'water') { const lq = buildLiquid(track, mat); g.add(lq); g.userData.water = lq.userData.water; }
+  // (v25) no water in the colony's tubes: a sheet of it lying across a plunge, a climb or the
+  // mouth of another tube was one of the "big panels"
+  if (mat.medium === 'water' && !colony) { const lq = buildLiquid(track, mat); g.add(lq); g.userData.water = lq.userData.water; }
 
   // ---- Ribs arching over the gutter: they stream past and sell the speed ----
   g.add(buildRibs(track, mat, theme));
@@ -337,7 +360,8 @@ function buildLiquid(track: Track, mat: MaterialProfile) {
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   let row = 0;
   for (let i = 0; i < track.n; i += 2) {
-    if (track.gap[i]) { row = -1; continue; }
+    // (v25) none over a sinkhole: falling in, you saw the course's water as a flat panel overhead
+    if (track.gap[i] || track.pitsAt.some((p) => i * track.ds > p.s0 - 6 && i * track.ds < p.s0 + p.len + 6)) { row = -1; continue; }
     track.sample(i, P, T, U, R);
     // half-width of the water surface at this depth (inside the fillet; wider in bowls)
     const prof = track.profileAt(i * track.ds);
@@ -475,12 +499,12 @@ function makeColumnTest(tracks: Track[]) {
   };
 }
 
-// (one column test for the whole course, shared by every gutter's supports; (v23) the colony's
-// levels run underground, so only its chutes and risers, near the surface, can be in the way)
+// (one column test for the whole course, shared by every gutter's supports, the colony's tubes too)
 const columnTests = new WeakMap<Track[], ReturnType<typeof makeColumnTest>>();
 function buildSupports(track: Track, mat: MaterialProfile, groundHeight: (x: number, z: number) => number, allTracks: Track[]) {
   let colFree = columnTests.get(allTracks);
-  if (!colFree) { colFree = makeColumnTest(allTracks.filter((t) => t.layout.guide?.kind !== 'level')); columnTests.set(allTracks, colFree); }
+  // ((v25) levels too: on Water they hang in open water, and the legs went straight through them)
+  if (!colFree) { colFree = makeColumnTest(allTracks); columnTests.set(allTracks, colFree); }
   const g = new Group();
   const legGeo = mat.visual.surface === 'wood' ? new BoxGeometry(0.35, 1, 0.35) : new CylinderGeometry(0.35, 0.45, 1, 10);
   const color = mat.visual.surface === 'wood' ? 0x6a4a2c : mat.visual.surface === 'glass' ? 0xdfe8ea : new Color(mat.visual.tint).multiplyScalar(0.55).getHex();

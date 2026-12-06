@@ -18,6 +18,13 @@ for (const spec of (process.env.SHOTS ?? '').split(',').filter(Boolean)) {
   p.on('pageerror', (e) => console.log('ERR', e.message));
   // BALL=rubber|wood (or a 5th field in the spec): which ball to ride
   { const ball = spec.split(':')[4] ?? process.env.BALL; if (ball) await p.evaluateOnNewDocument((b) => { try { localStorage.setItem('gb.ball', b); } catch {} }, ball); }
+  // (a paid world plays straight away, as if bought in the purchase simulator, not its preview)
+  if (world !== 'wood') {
+    const sign = (str) => { let h = 0x811c9dc5; str = 'gutterball-dev-simulator-key|' + str; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16).padStart(8, '0'); };
+    const productId = `com.gutterball.course.${world}`, grantedAt = 1700000000000, payload = `${world}|${productId}|${grantedAt}`;
+    const ent = JSON.stringify([{ courseId: world, productId, source: 'simulated', grantedAt, receipt: `SIM.${payload}.${sign(payload)}` }]);
+    await p.evaluateOnNewDocument((e) => { try { localStorage.setItem('gb.dev.simulatedEntitlements.v1', e); } catch {} }, ent);
+  }
   await p.goto(`http://127.0.0.1:${port}/?play=${world}&mode=keyboard&quality=${process.env.Q ?? 'low'}&fixed=1&at=${at}&v=${process.env.V ?? 24}${spec.split(':')[5] ? '&branch=' + spec.split(':')[5] : ''}${process.env.AUTO ? '&auto=1' : ''}${process.env.INSANE ? '&insane=1' : ''}${process.env.BLOOM ? '&bloom=' + process.env.BLOOM : ''}`, { waitUntil: 'load', timeout: 600000 });
   if (process.env.DROP) {
     // knock the ball off the side of the gutter (to see the safety net catch it)

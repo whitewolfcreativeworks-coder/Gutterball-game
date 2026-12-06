@@ -540,19 +540,34 @@ export class Game {
    * levels (buried under the land) are hidden, all but where they start, under a sinkhole.
    * Founder: "there's definitely glitching going on ... inside the tubes ... it almost seems
    * like there's supposed to be some water ... it should be very clean and smooth graphics."
+   *
+   * (v25) Not every world's colony is underground: Water's course runs high over the sea bed,
+   * so its levels hang in open water, with the course's own supports and everything round it
+   * beside and through them, and the old test (is the camera under the land?) never switched
+   * at all, so a level you were riding stayed hidden past its first 300 m and you saw out
+   * through it. Founder: "you see big panels of colors instead of what you're supposed to
+   * see". Now it's "down in the colony": the ball in one of its tubes, well below the course
+   * above (or the camera under the land, as before).
    */
   private underground: boolean | null = null;
   private colonyVisibility() {
     const cg = this.courseGeo, w = this.world, b = this.run?.ball;
     if (!cg?.colony || !w || !b) return;
     const cam = this.camera.cam.position;
-    // (a couple of metres either way before it switches, so it never flickers at the surface)
+    // (a few metres either way before it switches, so it never flickers)
     const gy = w.groundHeight(cam.x, cam.z);
-    const under = !!b.track.layout.guide && (this.underground ? cam.y < gy + 1 : cam.y < gy - 2);
+    let under = false;
+    if (b.track.layout.guide) {
+      const t = b.track.tAtS(b.proj.s), main = cg.main;
+      const yMain = main.P[main.idx(Math.max(0, Math.min(main.length, t))) * 3 + 1];
+      const below = yMain - b.p.y;
+      under = this.underground ? (cam.y < gy + 1 || below > 9) : (cam.y < gy - 2 || below > 14);
+    }
     if (under === this.underground) return;
     this.underground = under;
     for (const o of w.group.children) if (o.name === 'terrain' || o.name === 'lake' || o.name === 'scenery') o.visible = !under;
     w.sky.mesh.visible = !under && !this.underwater;
+    if (this.underwater) this.underwater.group.visible = !under;
     if (this.trackGroup) this.trackGroup.visible = !under;
     cg.branches.forEach((tr, k) => {
       const g = this.branchGroups[k], gd = tr.layout.guide;

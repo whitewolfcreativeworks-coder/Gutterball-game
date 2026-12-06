@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3, Quaternion } from 'three';
 import type { BallPhysics } from '../physics/ball';
-import type { Track } from '../track/track';
+import { TrackProjector, type Track } from '../track/track';
 
 /**
  * Rollercoaster chase camera.
@@ -57,6 +57,8 @@ export class ChaseCamera {
   private autoK = 0;
   private freeK = 0;     // 0 = ride the track, 1 = follow the ball freely (it has left the channel)
   private freeDir = new Vector3(0, 0, -1);
+  private proj?: TrackProjector; private projTrack?: Track;
+  private probe = new Vector3();
 
   constructor(aspect: number) {
     this.cam = new PerspectiveCamera(80, aspect, 0.1, 6000);
@@ -77,6 +79,44 @@ export class ChaseCamera {
     this.initialised = true;
   }
   punch(amount: number) { this.fovPunch = Math.max(this.fovPunch, amount); }
+
+  /** How far inside the ball's own pipe a point is (m; < 0 outside), or NaN where it's no pipe. */
+  private depthIn(track: Track, p: Vector3, hintS: number): number {
+    if (this.projTrack !== track) { this.proj = new TrackProjector(track); this.projTrack = track; }
+    const pr = this.proj!;
+    pr.hint = Math.max(0, Math.min(track.n - 1, Math.round(hintS / track.ds)));
+    pr.project(p.x, p.y, p.z);
+    if (Math.abs(pr.along) > 3 || pr.s < 0.5 || pr.s > track.length - 0.5 || track.tubeAt(pr.s) < 0.5) return NaN;
+    return track.channelDepthLocal(pr.s, pr.x, pr.y);
+  }
+
+  /**
+   * (v25) THE CAMERA STAYS IN THE PIPE. It trails the ball and eases after it, so where a pipe
+   * bends hard (the plunge of a sinkhole, a riser's climb, a tight corner at speed) the line
+   * from it to the ball can cut outside the pipe's wall, and for a moment you saw the outside
+   * of the tube. Founder: "sometimes you glitch outside of the tube for a little bit ... and
+   * then it'll pop you back in". Now, wherever the ball is in a closed pipe, the camera is
+   * pulled in along that line until it's at least 0.5 m inside the wall.
+   */
+  /** (tools: off to measure the camera as it was) */
+  static keepIn = true;
+  private keepInside(b: BallPhysics) {
+    if (!ChaseCamera.keepIn) return;
+    const tr = b.track, s = b.proj.s;
+    if (tr.tubeAt(s) < 0.5) return;
+    const margin = 0.5;
+    if (!(this.depthIn(tr, b.p, s) > margin + 0.2)) return; // (the ball itself isn't clearly inside: leave it be)
+    const dCam = this.depthIn(tr, this.pos, s - 8);
+    if (Number.isNaN(dCam) || dCam >= margin) return;
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 8; k++) {
+      const mid = (lo + hi) / 2;
+      this.probe.copy(b.p).lerp(this.pos, mid);
+      const d = this.depthIn(tr, this.probe, s - 8 * mid);
+      if (d >= margin) lo = mid; else hi = mid;
+    }
+    this.pos.copy(b.p).lerp(this.pos, lo);
+  }
 
   update(b: BallPhysics, track: Track, dt: number) {
     this.t += dt;
@@ -156,7 +196,9 @@ export class ChaseCamera {
       const beside = Math.abs(pr.x) > W + 0.3;
       const highAir = !b.contact && pr.y > top + 5;
       const lost = Math.abs(pr.along) > 2.5;
-      const want = onRoof || outsidePipe || beside || highAir || lost ? 1 : 0;
+      // (v25) never in the colony's tubes: they're closed, and where two meet the ball is in
+      // their shared hollow, not outside; following it from above put the camera out through the roof
+      const want = (!tr.layout.guide || !ChaseCamera.keepIn) && (onRoof || outsidePipe || beside || highAir || lost) ? 1 : 0;
       this.freeK += (want - this.freeK) * Math.min(1, dt * (want ? 6 : 2.5));
       if (this.freeK > 0.001) {
         const vh = new Vector3(b.v.x, 0, b.v.z);
@@ -201,6 +243,7 @@ export class ChaseCamera {
       }
     }
     if (this.pos.distanceTo(b.p) > 14) this.pos.lerp(desiredPos, 0.5);
+    this.keepInside(b);
 
     this.cam.position.copy(this.pos);
     // --- vibration: road rumble that grows with speed, plus impact shake ---
