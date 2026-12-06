@@ -193,6 +193,7 @@ export class Game {
     // can reach soonest first, so the game starts straight away (founder: "the game now loads
     // slowly ... the screen is black for a while"). Each has its (empty) group from the start.
     this.colonyQueue = [];
+    this.underground = null; this.levelsWhole = null; // (a new course: set every group's visibility afresh)
     this.branchGroups = cg.branches.map((t, k) => {
       let g: Group;
       if (t.layout.guide) { g = new Group(); this.colonyQueue.push(k); }
@@ -205,7 +206,7 @@ export class Game {
       const g = this.branchGroups[k];
       for (const c of [...built.children]) g.add(c);
       Object.assign(g.userData, built.userData);
-      this.colonyGroupVisibility(k, !!this.underground);
+      this.colonyGroupVisibility(k, !!this.levelsWhole);
     };
     this.post.setScene(this.scene, this.camera.cam);
     this.run = new Run(this.courseGeo, this.material, {}, BALLS[this.ballId]);
@@ -594,20 +595,33 @@ export class Game {
     // (a few metres either way before it switches, so it never flickers)
     const gy = w.groundHeight(cam.x, cam.z);
     let under = false;
-    if (b.track.layout.guide) {
+    const inColony = !!b.track.layout.guide;
+    if (inColony) {
       const t = b.track.tAtS(b.proj.s), main = cg.main;
       const yMain = main.P[main.idx(Math.max(0, Math.min(main.length, t))) * 3 + 1];
-      const below = yMain - b.p.y;
-      under = this.underground ? (cam.y < gy + 1 || below > 9) : (cam.y < gy - 2 || below > 14);
+      const below = yMain - b.p.y, camBelow = yMain - cam.y;
+      // ((v25.3) the camera well down too: the surface vanished while the hole above was still
+      // in view behind you, a flash of sky going dark)
+      under = this.underground ? (cam.y < gy + 1 || (below > 9 && camBelow > 5)) : (cam.y < gy - 2 || (below > 14 && camBelow > 9));
     }
-    if (under === this.underground) return;
-    this.underground = under;
-    for (const o of w.group.children) if (o.name === 'terrain' || o.name === 'lake' || o.name === 'scenery') o.visible = !under;
-    w.sky.mesh.visible = !under && !this.underwater;
-    if (this.underwater) this.underwater.group.visible = !under;
-    if (this.trackGroup) this.trackGroup.visible = !under;
-    cg.branches.forEach((_, k) => this.colonyGroupVisibility(k, under));
+    if (under !== this.underground) {
+      this.underground = under;
+      for (const o of w.group.children) if (o.name === 'terrain' || o.name === 'lake' || o.name === 'scenery') o.visible = !under;
+      w.sky.mesh.visible = !under && !this.underwater;
+      if (this.underwater) this.underwater.group.visible = !under;
+      if (this.trackGroup) this.trackGroup.visible = !under;
+      cg.branches.forEach((tr, k) => { if (!tr.layout.guide) this.branchGroups[k].visible = !under; });
+    }
+    // ((v25.3) the levels are drawn whole from the moment you're in any of the colony's tubes, not
+    // only once you're deep: from a chute you can see down it to where it joins the level, and that
+    // piece of the level popped in)
+    const levelsWhole = inColony || under;
+    if (levelsWhole !== this.levelsWhole) {
+      this.levelsWhole = levelsWhole;
+      cg.branches.forEach((tr, k) => { if (tr.layout.guide) this.colonyGroupVisibility(k, levelsWhole); });
+    }
   }
+  private levelsWhole: boolean | null = null;
 
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);

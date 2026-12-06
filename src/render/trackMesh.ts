@@ -116,7 +116,16 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [], fxuvs: number[] = [], fxmodes: number[] = [], fxjs: number[] = [];
   // (v25.2) how much of the shared junction glow (fractal.ts, fxJunction): all of it where this
   // gutter meets another, fading out over 70 m either side
-  const jAt = (s: number) => { let j = 0; for (const c of carve) { const d = s < c.s0 ? c.s0 - s : s > c.s1 ? s - c.s1 : 0; const u = Math.max(0, 1 - d / 70); j = Math.max(j, u * u * (3 - 2 * u)); } return j; };
+  // ((v25.3) and at every pipe's mouth, where the open gutter's look turns into the pipe's
+  // projection, the rim lights end and the pipe's own show begins: over 45 m either side)
+  const mouths: number[] = [];
+  for (let i = 1; i < track.n; i++) if ((track.tubeK[i - 1] < 0.5) !== (track.tubeK[i] < 0.5) && !track.gap[i]) mouths.push(i * track.ds);
+  const jAt = (s: number) => {
+    let j = 0;
+    for (const c of carve) { const d = s < c.s0 ? c.s0 - s : s > c.s1 ? s - c.s1 : 0; const u = Math.max(0, 1 - d / 70); j = Math.max(j, u * u * (3 - 2 * u)); }
+    for (const m of mouths) { const u = Math.max(0, 1 - Math.abs(s - m) / 45); j = Math.max(j, u * u * (3 - 2 * u)); }
+    return j;
+  };
   const shellPositions: number[] = [], shellNormals: number[] = [], shellUvs: number[] = [], shellIdx: number[] = [];
   const M = ringFor(0).length;
   // (v25) WHERE TWO GUTTERS MEET, a clean cut: a triangle of this gutter's lining that's
