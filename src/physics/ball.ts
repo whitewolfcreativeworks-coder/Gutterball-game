@@ -283,6 +283,16 @@ export class BallPhysics {
       const tr = this.tracks[i], g = tr.layout.guide;
       if (i === 0 || (g && t >= g.t0 && t <= g.t1)) this.projs[i].hint = Math.round(tr.sAtT(t) / tr.ds);
     }
+    // (v26.1) but where the gutter you're on runs through another one (a junction, designed or
+    // not), aim that one at its own part of it: the same metres above can be somewhere else
+    const ai = this.activeIndex, sA = this.proj.s;
+    for (const j of this.junctions) {
+      if (j.a === j.b) continue;
+      const o = j.a === ai && sA >= j.aS[0] - 4 && sA <= j.aS[1] + 4 ? j.b : j.b === ai && sA >= j.bS[0] - 4 && sA <= j.bS[1] + 4 ? j.a : -1;
+      if (o < 0 || !this.near[o]) continue;
+      const r = o === j.b ? j.bS : j.aS, pj = this.projs[o], tr = this.tracks[o], s0 = pj.hint * tr.ds;
+      if (s0 < r[0] - 4 || s0 > r[1] + 4) pj.hint = Math.round(Math.max(r[0], Math.min(r[1], s0)) / tr.ds);
+    }
   }
 
   /**
@@ -291,7 +301,7 @@ export class BallPhysics {
    * boosts are used up. The caller restores the obstacle clock afterwards.
    */
   predict = false;
-  private static readonly NO_COPY = new Set(['tracks', 'projs', 'proj', 'track', 'tune', 'material', 'I', 'events', 'junctions', 'predict', 'nearCells', 'nearMark']);
+  private static readonly NO_COPY = new Set(['tracks', 'projs', 'proj', 'track', 'tune', 'material', 'I', 'events', 'junctions', 'predict', 'nearCells', 'nearMark', 'jProjs']);
   /** Become an exact copy of another ball on the same course (for look-ahead). */
   copyStateFrom(o: BallPhysics) {
     const self = this as unknown as Record<string, unknown>, src = o as unknown as Record<string, unknown>;
@@ -383,23 +393,36 @@ export class BallPhysics {
       if (j.a === ai && sA >= j.aS[0] && sA <= j.aS[1]) { other = j.b; oS = j.bS; }
       else if (j.b === ai && sA >= j.bS[0] && sA <= j.bS[1]) { other = j.a; oS = j.aS; }
       if (other < 0 || !oS) continue;
-      const po = this.projs[other];
+      const po = this.junctionProj(j, other);
+      // (v26.1) look for it from inside its own part of the junction (as the lining is cut away,
+      // trackMesh.ts): a winding tube can pass by itself, and a stale search would settle there
+      if (po.s < oS[0] - 4 || po.s > oS[1] + 4) po.reset(Math.max(oS[0], Math.min(oS[1], po.s)));
       po.project(this.p.x, this.p.y, this.p.z);
       const tl = this.tracks[other].length;
       if (po.s < Math.max(0.3, oS[0]) || po.s > Math.min(tl - 0.3, oS[1]) || Math.abs(po.along) > 3) continue;
       // Junction solid = (walls of A minus hollow of B) + (walls of B minus hollow of A):
       //   sdf = min( max(dA, cB), max(dB, cA) ),  c = depth inside a hollow.
-      const cA = this.depthTrack(ai, jA, false), cB = this.depthTrack(other, jB, false);
-      const dB = this.sdfTrack(other, jTmp, includeObstacles, visibleOnly);
+      // ((v26.1) where two stretches merely run through each other, only the hollow you can see
+      // counts: an open gutter's ends at its rims, as its lining is cut, trackMesh.ts)
+      // ((v26.1) where they only graze: no shared hollow, just the other's walls where they bulge in)
+      if (j.solid) {
+        const dB = this.sdfTrack(other, jTmp, includeObstacles, true, po);
+        if (dB < d) { out.copy(jTmp); return dB; }
+        return d;
+      }
+      const vis = !!j.overlap;
+      const cA = this.depthTrack(ai, jA, false, this.proj, vis), cB = this.depthTrack(other, jB, false, po, vis);
+      const dB = this.sdfTrack(other, jTmp, includeObstacles, visibleOnly, po);
       const t1 = Math.max(d, cB), t2 = Math.max(dB, cA);
       let res: number;
       if (t1 <= t2) {
-        if (cB > d) this.depthTrack(other, out, true);
+        if (cB > d) this.depthTrack(other, out, true, po, vis);
         res = t1;
       } else {
-        if (cA > dB) this.depthTrack(ai, out, true); else out.copy(jTmp);
+        if (cA > dB) this.depthTrack(ai, out, true, this.proj, vis); else out.copy(jTmp);
         res = t2;
       }
+      if (j.overlap) return res;
       // a tube split: the divider grows up from the floor; above it the two pipes share one hollow
       const fill = splitFill(this.tracks[ai], sA, this.tracks[other], po.s, this.proj.x, this.proj.y);
       if (fill) {
@@ -422,10 +445,20 @@ export class BallPhysics {
     return d;
   }
 
+  /** (v26.1) The projector for the far side of a junction: the gutter's own, or, where one
+   * gutter runs through itself (a loop's way out beside its way in), one of the junction's own. */
+  private jProjs = new Map<Junction, TrackProjector>();
+  private junctionProj(j: Junction, other: number): TrackProjector {
+    if (j.a !== j.b) return this.projs[other];
+    let p = this.jProjs.get(j);
+    if (!p) { p = new TrackProjector(this.tracks[other]); p.reset(j.a === this.activeIndex && this.proj.s >= j.aS[0] && this.proj.s <= j.aS[1] ? j.bS[0] : j.aS[0]); this.jProjs.set(j, p); }
+    return p;
+  }
+
   /** Depth inside a track's hollow; optional world gradient (points deeper inside). */
-  private depthTrack(index: number, grad: Vector3, withGrad: boolean): number {
-    const pr = this.projs[index], tr = this.tracks[index];
-    const f = (a: number, b: number, c: number) => tr.channelDepthLocal(a, b, c);
+  private depthTrack(index: number, grad: Vector3, withGrad: boolean, pj?: TrackProjector, visible = false): number {
+    const pr = pj ?? this.projs[index], tr = this.tracks[index];
+    const f = visible ? (a: number, b: number, c: number) => tr.visibleDepthLocal(a, b, c) : (a: number, b: number, c: number) => tr.channelDepthLocal(a, b, c);
     const d = f(pr.s, pr.x, pr.y);
     if (!withGrad) return d;
     const e = 0.01;
@@ -438,8 +471,8 @@ export class BallPhysics {
     return d;
   }
 
-  private sdfTrack(index: number, out: Vector3, includeObstacles: boolean, visibleOnly: boolean): number {
-    const pr = this.projs[index];
+  private sdfTrack(index: number, out: Vector3, includeObstacles: boolean, visibleOnly: boolean, pj?: TrackProjector): number {
+    const pr = pj ?? this.projs[index];
     const tr = this.tracks[index];
     const s = pr.s, x = pr.x, y = pr.y;
     const f = (a: number, b: number, c: number) => tr.sdfLocal(a, b, c, includeObstacles, visibleOnly);
@@ -682,7 +715,7 @@ export class BallPhysics {
       // the current goes calm approaching and through a split, so you have time to pick a side
       let calm = false;
       for (const j of this.junctions) {
-        if (j.bS[0] !== 0 || j.sink) continue; // only split starts (not merges, nor sinkholes)
+        if (j.bS[0] !== 0 || j.sink || j.overlap) continue; // only split starts (not merges, nor sinkholes)
         if (this.activeIndex === j.a && pr.s > j.aS[0] - 60 && pr.s < j.aS[1]) calm = true;
         if (this.activeIndex === j.b && pr.s < j.bS[1]) calm = true;
       }
@@ -1096,6 +1129,36 @@ export class BallPhysics {
   }
 
   private selectTrack() {
+    this.chooseTrack();
+    if (this.junctions.length) this.selfSwitch();
+  }
+
+  /**
+   * (v26.1) Where one gutter runs through itself (a loop's way out beside its way in) the two
+   * stretches share one hollow (an `overlap` junction). Out of this stretch's hollow and well
+   * into the other's, you're on the other stretch now: from then on that's the one you follow.
+   */
+  private selfSwitch() {
+    const ai = this.activeIndex, sA = this.proj.s;
+    for (const j of this.junctions) {
+      if (!j.overlap || j.solid || j.a !== j.b || j.a !== ai) continue;
+      const oS = sA >= j.aS[0] && sA <= j.aS[1] ? j.bS : sA >= j.bS[0] && sA <= j.bS[1] ? j.aS : null;
+      if (!oS) continue;
+      const po = this.junctionProj(j, ai);
+      if (po.s < oS[0] - 4 || po.s > oS[1] + 4) po.reset(Math.max(oS[0], Math.min(oS[1], po.s)));
+      po.project(this.p.x, this.p.y, this.p.z);
+      if (po.s < oS[0] || po.s > oS[1] || Math.abs(po.along) > 3) continue;
+      const tr = this.track, own = tr.visibleDepthLocal(sA, this.proj.x, this.proj.y), there = tr.visibleDepthLocal(po.s, po.x, po.y);
+      if (own < -0.2 && there > own + 0.6) {
+        const keep = new TrackProjector(tr); keep.copyFrom(this.proj);
+        this.proj.copyFrom(po); po.copyFrom(keep);
+        this.lastSeamIndex = -1;
+        return;
+      }
+    }
+  }
+
+  private chooseTrack() {
     const x = this.p.x, y = this.p.y, z = this.p.z;
     if (this.tracks.length === 1) { this.proj.project(x, y, z); return; }
     // (v21) coming up to a pitfall: aim the lower route's projector at its start, so it's

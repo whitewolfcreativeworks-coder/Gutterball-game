@@ -184,8 +184,12 @@ export class Game {
     this.courseGeo.fitNets(this.world.groundHeight); // the safety net hangs above the ground
     this.hemiBase = -1;
     const cg = this.courseGeo;
-    const carveFor = (idx: number) => cg.junctions.flatMap((j) =>
-      j.a === idx ? [{ s0: j.aS[0], s1: j.aS[1], other: cg.all[j.b] }] : j.b === idx ? [{ s0: j.bS[0], s1: j.bS[1], other: cg.all[j.a] }] : []);
+    const carveFor = (idx: number) => cg.junctions.filter((j) => !j.solid).flatMap((j) => {
+      const out: { s0: number; s1: number; other: Track; o0: number; o1: number; overlap?: boolean }[] = [];
+      if (j.a === idx) out.push({ s0: j.aS[0], s1: j.aS[1], other: cg.all[j.b], o0: j.bS[0], o1: j.bS[1], overlap: j.overlap });
+      if (j.b === idx) out.push({ s0: j.bS[0], s1: j.bS[1], other: cg.all[j.a], o0: j.aS[0], o1: j.aS[1], overlap: j.overlap });
+      return out;
+    });
     this.trackGroup = buildTrackGroup(this.track, this.material, this.world.groundHeight, false, carveFor(0), cg.all, this.quality);
     this.scene.add(this.trackGroup);
     this.trackGroup.name = `track:${this.track.layout.id}`;

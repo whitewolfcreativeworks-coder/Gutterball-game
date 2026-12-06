@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { DEFAULT_PROFILE, GutterProfile, shellSDF, channelDepth, tubeTop } from './profile';
+import { DEFAULT_PROFILE, GutterProfile, shellSDF, channelDepth, tubeTop, profileRing } from './profile';
 import { layOrbs, type OrbTrail } from '../game/orbs';
 import { recordedLine } from '../game/orbLines';
 import { Colony, COLONY, type ColonySpec, type GuidePath } from './colony';
@@ -296,7 +296,18 @@ export interface BranchSpec {
 
 /** A stretch where two tracks share their hollow (free space is the union of both). */
 /** Two gutters sharing a hollow over these stretches (a split or a merge). `sink`: a pitfall's sinkhole (b drops away under a's floor). */
-export interface Junction { a: number; b: number; aS: [number, number]; bS: [number, number]; sink?: boolean; }
+export interface Junction {
+  a: number; b: number; aS: [number, number]; bS: [number, number]; sink?: boolean;
+  /** (v26.1) Not a designed split or merge: two stretches of gutter (two gutters, or one gutter
+   * twice, a loop's way out beside its way in) that run through each other. Where they do, the
+   * walls are cut away and the two hollows are one (see Course.findOverlaps). */
+  overlap?: boolean;
+  /** (v26.1) An overlap where the two only graze: no hollow is shared, each keeps its walls (the ball feels both). */
+  solid?: boolean;
+}
+
+/** (v26.1) How far (m) one gutter's walls must stand into another's hollow for the two to become one. */
+export const OVERLAP_MERGE = 1.6;
 
 export interface Obstacle extends ObstacleSpec { y: number; kind: 'block' | 'barrier' | 'gate' | 'post'; }
 
@@ -704,7 +715,7 @@ export class Track {
   }
   private profScratch: GutterProfile = { ...DEFAULT_PROFILE };
   /** Same as profileAt, without allocating (for the hot collision path). */
-  private profileAtFast(s: number): GutterProfile {
+  profileAtFast(s: number): GutterProfile {
     const w = this.widenAt(s);
     if (w < 1.0005) return this.profile;
     const p = this.profScratch;
@@ -856,10 +867,27 @@ export class Track {
       const a = (s - cum[k]) / Math.max(1e-9, cum[k + 1] - cum[k]);
       tmp.copy(pts[k]).lerp(pts[k + 1], a);
       const t = parS[k] + (parS[k + 1] - parS[k]) * a;
+      // forward: across a few of its points ((v26.1) or, where they crowd together, across 2 m of
+      // the path either side: where the course above turns tighter than the tube runs out from
+      // under it the points crowd into a few centimetres, the rings swung round in a metre and
+      // crossed, and the lining folded through the tube's own hollow)
       const k0 = Math.max(0, k - 3), k1 = Math.min(pts.length - 1, k + 4);
-      tt.copy(pts[k1]).sub(pts[k0]).normalize();
+      if (cum[k1] - cum[k0] > 2.5) tt.copy(pts[k1]).sub(pts[k0]);
+      else { polyAt(s + 2, pts, cum, tt); polyAt(s - 2, pts, cum, rr); tt.sub(rr); if (tt.lengthSq() < 1e-8) tt.copy(pts[k1]).sub(pts[k0]); }
+      tt.normalize();
       uu.copy(ups[k]).lerp(ups[k + 1], a);
       uu.addScaledVector(tt, -uu.dot(tt)).normalize();
+      // (v26.1) and no snap roll: where the tube runs nearly straight up or down, squaring its up
+      // off against the way it goes could flip it a quarter turn in a metre (the rings twisted
+      // through each other). From one ring to the next it rolls at most ROLL_RATE.
+      if (i > 0) {
+        const o = (i - 1) * 3;
+        gT.set(this.T[o], this.T[o + 1], this.T[o + 2]); gU.set(this.U[o], this.U[o + 1], this.U[o + 2]);
+        gQ.setFromUnitVectors(gT, tt); gU.applyQuaternion(gQ);
+        gU.addScaledVector(tt, -gU.dot(tt)).normalize();
+        const ang = Math.atan2(gV.copy(gU).cross(uu).dot(tt), gU.dot(uu)), lim = ROLL_RATE * ds;
+        if (Math.abs(ang) > lim) uu.copy(gU).applyAxisAngle(tt, Math.sign(ang) * lim);
+      }
       rr.copy(tt).cross(uu).normalize();
       this.P[i * 3] = tmp.x; this.P[i * 3 + 1] = tmp.y; this.P[i * 3 + 2] = tmp.z;
       this.T[i * 3] = tt.x; this.T[i * 3 + 1] = tt.y; this.T[i * 3 + 2] = tt.z;
@@ -989,6 +1017,13 @@ export class Track {
     const s0 = this.layout.openStart ? 0 : -2, s1 = this.layout.openEnd ? this.length : this.length + 2;
     if (s < s0 || s > s1) return -1e6;
     return channelDepth(x, y, this.profileAtFast(s), this.tubeAt(s));
+  }
+  /** (v26.1) Depth inside the hollow you can see: an open gutter's ends at its rims (above them
+   * is open air, not the gutter, though the invisible containment walls go on up). */
+  visibleDepthLocal(s: number, x: number, y: number): number {
+    const d = this.channelDepthLocal(s, x, y);
+    if (this.tubeAt(s) >= 0.999) return d;
+    return Math.min(d, (x < 0 ? this.wallAt(this.wallL, s) : this.wallAt(this.wallR, s)) - y);
   }
   isGap(s: number) { return this.gap[this.idx(s)] === 1; }
   /** (v21) In a pitfall's sinkhole (the stretch where the hole is open in the floor). */
@@ -1177,7 +1212,7 @@ export class TrackProjector {
  * pipes). `start`/`full`: centre separations (m) where the ridge starts to
  * rise and where it reaches the roof.
  */
-export const SPLIT = { start: 1.5, full: 13.5 };
+export const SPLIT = { start: 1.5, full: 13.5, ridge: 0.5 };
 const sfP = new Vector3(), sfT = new Vector3(), sfU = new Vector3(), sfR = new Vector3();
 const sfQ = new Vector3(), sfQT = new Vector3(), sfQU = new Vector3(), sfQR = new Vector3();
 export function splitFill(A: Track, sA: number, B: Track, sB: number, x: number, y: number): { d: number; gx: number; gy: number; hs: number; bx: number; by: number } | null {
@@ -1224,14 +1259,26 @@ function sweepFill(pa: GutterProfile, pb: GutterProfile, x: number, y: number) {
     else { lo = t1; t1 = t2; d1 = d2; t2 = hi - g * (hi - lo); d2 = D(t2, x, y); }
   }
   if (d1 > bd) { bd = d1; bt = t1; } if (d2 > bd) { bd = d2; bt = t2; }
-  const above = y - hs;
+  const above = ridgeAbove(x, y, hs, bx / 2);
   if (bd < above) {
     const e = 0.01;
     let gx = D(bt, x + e, y) - D(bt, x - e, y), gy = D(bt, x, y + e) - D(bt, x, y - e);
     const l = Math.hypot(gx, gy) || 1; gx /= l; gy /= l;
     return { d: bd, gx, gy, hs, bx, by: byf + pb.H };
   }
-  return { d: above, gx: 0, gy: 1, hs, bx, by: byf + pb.H };
+  return { d: above, gx: rgx, gy: rgy, hs, bx, by: byf + pb.H };
+}
+/**
+ * (v26.1) The divider's top is a ridge, not a shelf: it slopes away (SPLIT.ridge) either side of
+ * the line between the two pipes. A ball riding the shared hollow right over that line, as the
+ * divider grew up into the roof, was squeezed between the two (flat) and through the roof; on a
+ * ridge it rolls off into one pipe or the other. Height above it, and that height's gradient.
+ */
+let rgx = 0, rgy = 1;
+function ridgeAbove(x: number, y: number, hs: number, xm: number) {
+  const c = SPLIT.ridge, n = Math.sqrt(1 + c * c), sx = x >= xm ? 1 : -1;
+  rgx = (c * sx) / n; rgy = 1 / n;
+  return (y - hs + c * Math.abs(x - xm)) / n;
 }
 function capsuleFill(pa: GutterProfile, pb: GutterProfile, x: number, y: number) {
   const H = pa.H, W = pa.a + pa.rc;
@@ -1249,12 +1296,26 @@ function capsuleFill(pa: GutterProfile, pb: GutterProfile, x: number, y: number)
   const qx = x - (ax + dx * t), qy = y - (ay + dy * t);
   const ql = Math.hypot(qx, qy);
   const inCap = W - ql;          // depth inside the hull
-  const above = y - hs;          // height above the ridge
+  const above = ridgeAbove(x, y, hs, bx / 2); // height above the ridge
   if (inCap < above) {
     const l = ql > 1e-6 ? ql : 1;
     return { d: inCap, gx: -qx / l, gy: -qy / l, hs, bx, by };
   }
-  return { d: above, gx: 0, gy: 1, hs, bx, by };
+  return { d: above, gx: rgx, gy: rgy, hs, bx, by };
+}
+
+/** (v26.1) The fastest a colony tube's rings may roll about its line (radians per metre). */
+const ROLL_RATE = 0.1;
+const gT = new Vector3(), gU = new Vector3(), gV = new Vector3(), gQ = new Quaternion();
+
+/** The point `s` metres along a polyline (cum: its running length), clamped to its ends. */
+function polyAt(s: number, pts: Vector3[], cum: number[], out: Vector3) {
+  const L = cum[cum.length - 1];
+  if (s <= 0) return out.copy(pts[0]);
+  if (s >= L) return out.copy(pts[pts.length - 1]);
+  let lo = 0, hi = cum.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= s) lo = m; else hi = m; }
+  return out.copy(pts[lo]).lerp(pts[hi], (s - cum[lo]) / Math.max(1e-9, cum[hi] - cum[lo]));
 }
 
 /** A course = the main gutter plus any branch gutters. */
@@ -1486,6 +1547,123 @@ export class Course {
       if (g && g.kind !== 'riser' && col) ex.push([0, t.sAtT(col.spine.tAtTau(col.spine.tauAt(g.t0) + COLONY.dive + 40))]);
       t.orbs = layOrbs(t, ex, k + 1, 1.15, GAME.recordedOrbLines ? recordedLine(this.main.layout.id, t) : null);
     });
+    this.findOverlaps();
+  }
+
+  /**
+   * (v26.1) THE CASTING. Wherever two stretches of gutter run through each other without being
+   * a designed split or merge (a loop's way out beside its own way in, the coils of a tight
+   * helix, two of the colony's tubes that pass too close), the walls of each one stood in the
+   * other's hollow, and the ball, which only ever felt the stretch it was on, rolled straight
+   * through them. Founder: "make the floor and the entire tubes and gutters finite ... it's not
+   * gonna mysteriously seep into the tube or go through it". Each such place becomes a junction
+   * of its own (`overlap`): the walls are cut away where they stand in the other's hollow (the
+   * lining, trackMesh.ts) and the ball feels both (ball.ts), as if the two had been cast in one
+   * piece. Found by sampling every 4 m: centrelines near enough to touch, then the lining of each
+   * tested against the hollow (the part you can see) of the other.
+   */
+  private findOverlaps() {
+    const all = this.all, STEP = 8, C = 24;
+    const reach = (t: Track) => t.profile.H + t.profile.a + t.profile.rc + t.profile.th + 1;
+    const key = (x: number, y: number, z: number) => ((Math.floor(x / C) + 5000) * 10000 + (Math.floor(y / C) + 5000)) * 10000 + (Math.floor(z / C) + 5000);
+    const cells = new Map<number, number[]>();
+    all.forEach((t, k) => { for (let i = 0; i < t.n; i += STEP) { if (t.gap[i]) continue; const o = i * 3, kk = key(t.P[o], t.P[o + 1], t.P[o + 2]); let c = cells.get(kk); if (!c) cells.set(kk, (c = [])); c.push(k, i); } });
+    const projs = all.map((t) => new TrackProjector(t));
+    const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3(), W = new Vector3();
+    // is any of A's lining at sA inside B's hollow (looked for from B's sB)? Where along B, if so
+    const into = (ka: number, sA: number, kb: number, sB: number) => {
+      deep = 0; at = -1;
+      const A = all[ka], B = all[kb], pr = projs[kb], p = A.profileAtFast(sA), [hL, hR] = A.wallsAt(sA);
+      const rg = profileRing(p, A.tubeAt(sA), 4, 6, hL, hR), th = A.profile.th;
+      A.frameAtS(sA, P, T, U, R);
+      // (its lining, and the outside of its wall: two walls that cross are as solid as two linings)
+      for (let q = 0; q < rg.pts.length * 2; q++) {
+        const [x0, y0] = rg.pts[q >> 1], [nx, ny] = rg.nrm[q >> 1], o = q & 1 ? -th : 0, x = x0 + nx * o, y = y0 + ny * o;
+        W.copy(P).addScaledVector(R, x).addScaledVector(U, y);
+        pr.reset(sB); pr.project(W.x, W.y, W.z);
+        if (Math.abs(pr.along) > 1 || Math.abs(pr.s - sB) > 30 || B.isGap(pr.s)) continue;
+        if (ka === kb && Math.abs(pr.s - sA) < 20) continue; // (its own stretch)
+        const d = B.visibleDepthLocal(pr.s, pr.x, pr.y);
+        if (d > 0.05 && d > deep) { deep = d; at = pr.s; }
+      }
+      return at;
+    };
+    let deep = 0, at = -1;
+    // (inside a designed split or merge, that junction already joins them; just outside it, where
+    // the two start to touch before the merge was planned to begin, this one does)
+    const designed = (ka: number, sA: number, kb: number, sB: number) => this.junctions.some((j) =>
+      (j.a === ka && j.b === kb && sA >= j.aS[0] && sA <= j.aS[1] && sB >= j.bS[0] && sB <= j.bS[1]) ||
+      (j.a === kb && j.b === ka && sB >= j.aS[0] && sB <= j.aS[1] && sA >= j.bS[0] && sA <= j.bS[1]));
+    const hits = new Map<number, [number, number, number][]>(); // pair (ka * 1000 + kb) -> [sA, sB, how deep]
+    all.forEach((t, k) => {
+      for (let i = 0; i < t.n; i += STEP) {
+        if (t.gap[i]) continue;
+        const o = i * 3, x = t.P[o], y = t.P[o + 1], z = t.P[o + 2];
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+          const c = cells.get(key(x + dx * C, y + dy * C, z + dz * C)); if (!c) continue;
+          for (let q = 0; q < c.length; q += 2) {
+            const k2 = c[q], i2 = c[q + 1];
+            if (k2 < k || (k2 === k && i2 * t.ds < i * t.ds + 20)) continue; // each pair once; not the stretch itself
+            const t2 = all[k2], o2 = i2 * 3;
+            const dc = Math.hypot(t2.P[o2] - x, t2.P[o2 + 1] - y, t2.P[o2 + 2] - z);
+            if (dc > reach(t) + reach(t2)) continue;
+            const sA = i * t.ds, sB = i2 * t2.ds;
+            // (just B's sample nearest A's cross-section here: the others are some other A sample's)
+            if (Math.abs((t2.P[o2] - x) * t.T[o] + (t2.P[o2 + 1] - y) * t.T[o + 1] + (t2.P[o2 + 2] - z) * t.T[o + 2]) > STEP * t.ds * 0.5 + 0.3) continue;
+            // (one gutter: only where it has come back round on itself, not just bent)
+            if (k2 === k && dc > 0.85 * (sB - sA)) continue;
+            let pa = sA, pb = into(k, sA, k2, sB), dp = deep;
+            const qa = into(k2, sB, k, sA);
+            if (pb < 0) { pb = sB; pa = qa; }
+            dp = Math.max(dp, deep);
+            if (pa < 0 || designed(k, pa, k2, pb)) continue;
+            const pk = k * 1000 + k2; let h = hits.get(pk); if (!h) hits.set(pk, (h = [])); h.push(k === k2 && pa > pb ? [pb, pa, dp] : [pa, pb, dp]);
+          }
+        }
+      }
+    });
+    // each patch of them (pairs next to each other on both sides) is one junction, with room
+    // either side; a gutter that runs through itself again and again (the coils of a tight
+    // helix) in pieces short enough that each piece's two stretches stay apart
+    for (const [pk, list] of hits) {
+      const ka = Math.floor(pk / 1000), kb = pk % 1000, A = all[ka], B = all[kb];
+      const par = list.map((_, i) => i), root = (i: number): number => (par[i] === i ? i : (par[i] = root(par[i])));
+      for (let i = 0; i < list.length; i++) for (let q = i + 1; q < list.length; q++)
+        if (Math.abs(list[i][0] - list[q][0]) <= 8.1 && Math.abs(list[i][1] - list[q][1]) <= 8.1) par[root(i)] = root(q);
+      // (and patches whose room either side would overlap are one patch)
+      const box = new Map<number, number[]>();
+      list.forEach((p, i) => { const r = root(i), b = box.get(r); if (!b) box.set(r, [p[0], p[0], p[1], p[1]]); else { b[0] = Math.min(b[0], p[0]); b[1] = Math.max(b[1], p[0]); b[2] = Math.min(b[2], p[1]); b[3] = Math.max(b[3], p[1]); } });
+      for (let again = true; again;) {
+        again = false;
+        const rs = [...box.keys()];
+        for (let x = 0; x < rs.length && !again; x++) for (let y = x + 1; y < rs.length && !again; y++) {
+          const u = box.get(rs[x])!, v = box.get(rs[y])!;
+          if (u[0] - 20 <= v[1] && v[0] - 20 <= u[1] && u[2] - 20 <= v[3] && v[2] - 20 <= u[3]) {
+            par[rs[y]] = rs[x]; box.set(rs[x], [Math.min(u[0], v[0]), Math.max(u[1], v[1]), Math.min(u[2], v[2]), Math.max(u[3], v[3])]); box.delete(rs[y]); again = true;
+          }
+        }
+      }
+      const comps = new Map<number, [number, number, number][]>();
+      list.forEach((p, i) => { const r = root(i); let c = comps.get(r); if (!c) comps.set(r, (c = [])); c.push(p); });
+      for (const comp of comps.values()) {
+        comp.sort((p, q) => p[0] - q[0]);
+        const gap = ka === kb ? Math.min(...comp.map(([a, b]) => Math.abs(b - a))) : Infinity, compDeep = Math.max(...comp.map((p) => p[2]));
+        const M = Math.min(10, gap / 5), span = ka === kb ? Math.max(4, gap - 2 * M - 6) : Infinity;
+        for (let i = 0; i < comp.length;) {
+          let q = i; while (q + 1 < comp.length && comp[q + 1][0] - comp[i][0] <= span) q++;
+          const part = comp.slice(i, q + 1);
+          const a0 = part[0][0], a1 = part[part.length - 1][0], b0 = Math.min(...part.map((p) => p[1])), b1 = Math.max(...part.map((p) => p[1]));
+          const aS: [number, number] = [Math.max(0, a0 - M), Math.min(A.length, a1 + M)], bS: [number, number] = [Math.max(0, b0 - M), Math.min(B.length, b1 + M)];
+          // Deep, where one's walls stand right across the other's hollow (a loop's way out through
+          // its way in): the two are made one hollow. Shallow, where two pipes only graze each
+          // other (the colony's tubes passing close, a helix's coils): each keeps its walls, and
+          // the ball rolls against the other's where it bulges in, as it looks
+          const solid = compDeep < OVERLAP_MERGE;
+          if (ka !== kb || aS[1] < bS[0] - 1 || bS[1] < aS[0] - 1) this.junctions.push({ a: ka, b: kb, aS, bS, overlap: true, solid });
+          i = q + 1;
+        }
+      }
+    }
   }
 }
 

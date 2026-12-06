@@ -134,3 +134,32 @@ Founder (2026-12-06): "the one weak spot with this whole game, it's the ending a
 - **Holograms.** Every machine part is dark glass glowing in its own colour, every edge drawn as a line of light. The Plinko pegs are a rainbow, row by row. The funnel is the swirl itself, the platforms float with no legs, the labels are neon, and the confetti glows. The gold balls and bells glow gold.
 - **No slow roll.** The run-out keeps near the speed you crossed the line (24 to 40 m/s), not a slow roll that took about 9 s on Wood.
 - **Room to wind down.** Every machine now sits 30 m further on and 20 m lower than before (`Finale.MY`, `Finale.MZ`), so the vortex is 60 to 100 m of corkscrew on every world. Before, the chimes were only 10 m from the end of the gutter.
+
+## The casting: the ball never goes into a wall (v26.1)
+
+Founder, after riding Rubber (2026-12-06): "one or two times only the top third of the ball was showing ... the ball cannot sink below the floor ... make the floor and the entire tubes and gutters finite ... take the courses as they are right now, stamp them as permanent, so they're almost like permanent metal castings ... It's just physics. If I had a steel ball running through an aluminum tube, it's not gonna mysteriously seep into the tube or go through it."
+
+The ball never sank in the physics: it always rolled on the surface it was given. The trouble was that the surface it rolled on and the lining you see weren't the same everywhere. A new tool measures exactly that. `tools/floor-lab.test.ts` builds every gutter's lining as the game does (headless, `tools/lining.ts`), rides every world (AUTO at two paces, into every sinkhole, up every riser) and checks, every physics step, how deep the nearest lining triangle cuts into the ball. Its "casting check" also tests every place on the lining a ball could touch: is any other stretch's lining inside it, where the physics would let it be? It found five causes, all now fixed:
+
+- **The founder's ball in the floor: a riser's merge left a wall standing.** Where a tube rides up into the gutter above, the lining of the gutter above is cut away where it is inside the tube's hollow. The v25 loading speed-up searched for the tube from wherever the last point had landed. On a tube that winds past itself (Rubber's Sag, 160 m below its own end) that search could settle on the wrong stretch, so that patch of floor was never cut. The ball rolled up the tube with the floor of the Bounce Tunnels through its middle. Now the search always starts inside the tube's own part of the junction, the same part the physics uses. The physics does the same for its own search, and so does the tube split's roof.
+- **Every loop's way out ran through its way in.** A loop shifts sideways 11.5 to 13 m, but a gutter is 13 to 14 m wide, so near the bottom the two stretches' walls stood in each other's hollow. The ball only feels the stretch it's on, so it rolled through the other's wall (Wood's loop and corkscrew, all of Sheet Metal's and Glass's loops, one on Ice). The course now finds every place where two stretches run through each other and aren't a planned split or merge (`Course.findOverlaps`): two gutters, or one gutter twice. Each becomes a junction of its own (`overlap`).
+  - **Deep** (one's walls stand more than 1.6 m into the other's hollow): the two are made one hollow. The walls are cut away where they stand in the other's hollow, and the ball feels both. The cut gets a coupler over 30 m. If you cross into the other stretch, that's the stretch you're on now.
+  - **Shallow** (two of the colony's tubes that only graze each other): each keeps its walls, and the ball rolls against the other's where it bulges in, as it looks.
+  - Only the hollow you can see counts: an open gutter's hollow ends at its rims.
+  - The search samples every 4 m. It adds 30 to 150 ms to building a course, and startup is unchanged within the noise.
+- **Rows too far apart for a dip.** The colony's long tubes had a ring of lining every 3 m. Across the bottom of a dip, a straight 3 m panel stood up to a quarter of a metre above the floor the ball was on. Now the rows close up wherever the gutter bends, down to every 0.5 m sample, so the lining stays within 2 cm of the true surface.
+- **Kinks in the colony's tubes.** Where the course above turns tighter than a tube runs out from under it, the tube's path folds back. Its points crowd into a few centimetres, its rings swung round in a metre and crossed, and its up flipped a quarter turn. Now:
+  - The tube's direction is taken across 2 m of its path where its points crowd.
+  - Those corners are rounded off (`unkink` in `colony.ts`). Only the corners move.
+  - A tube's rings roll at most 0.1 rad per metre.
+  - The cost: Ice's Ice Chimney now climbs on its other side, because on the old side it passed back through the level it leaves. Every world's recorded orb lines were re-recorded.
+- **Tube splits in the colony: the divider's top and the roof.** The top of the divider, where one pipe splits from another, was drawn on a circle round the crown. The colony's pipes have straight walls below the crown, so there it stood a metre inside the pipe. It is now drawn where the walls really are. Rows that don't follow on (the divider closing up, a jump) are no longer joined into long slivers across the hollow. The divider's top is now a ridge, not a flat shelf, in both the physics and the lining. A ball riding right over the split line, as the divider rose into the roof, was squeezed between the two and through the roof; on a ridge it rolls off into one pipe or the other.
+
+**After:** on AUTO, every world's main course stays within 0.2 m. That is the ball's own rolling contact against rows and rings a few centimetres off the true curve: no visible sinking. Before, the loops cut it 1.3 m deep. Rubber's colony is clean, where it had been 2.3 m.
+
+**Left over:** across all the colony rides, a few one- or two-frame touches of 0.2 to 0.5 m. Two spots are known:
+- A split on Wood's Warrens: 0.3 m for 8 frames.
+- A tight hairpin in Water's Trench level, which AUTO never rides. The casting check finds a ball could reach it there.
+
+`tests/casting.test.ts` rides Wood on AUTO through both loops, and Rubber down the Sag and back up into the Bounce Tunnels. Both must stay under 0.3 m.
+

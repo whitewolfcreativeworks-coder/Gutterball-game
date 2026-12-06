@@ -148,7 +148,7 @@ export const COLONY_DATA: Record<string, ColonySpec> = {
     "from": 3,
     "at": "start",
     "s": 2300,
-    "side": 1
+    "side": -1
    },
    {
     "id": "thawUp",

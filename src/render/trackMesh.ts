@@ -2,9 +2,9 @@ import {
   BoxGeometry, BackSide, Object3D, CatmullRomCurve3, TubeGeometry, ShaderMaterial, UniformsLib, MeshBasicMaterial, BufferAttribute, BufferGeometry, CylinderGeometry, DoubleSide, Group, InstancedMesh, Matrix4,
   Mesh, MeshStandardMaterial, MeshPhysicalMaterial, Quaternion, Vector3, Color, CanvasTexture, SRGBColorSpace, PlaneGeometry, TorusGeometry, AdditiveBlending, EdgesGeometry, LineSegments, LineBasicMaterial, RepeatWrapping, type Material,
 } from 'three';
-import { TrackProjector, NET, PIT, splitFill, type Track } from '../track/track';
+import { TrackProjector, NET, PIT, SPLIT, splitFill, type Track } from '../track/track';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { profileRing, halfWidth } from '../track/profile';
+import { profileRing, halfWidth, type GutterProfile } from '../track/profile';
 import type { MaterialProfile } from '../physics/materials';
 import { SKY_THEMES } from './sky';
 import { surfaceMaps, TILE } from './textures';
@@ -14,7 +14,7 @@ import { applyFractal, FRACTAL_THEMES, FractalUniforms } from './fractal';
  * Builds the visible gutter from the same frames and profile the physics
  * uses, so what you see is exactly what the ball rolls on.
  */
-export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight: (x: number, z: number) => number, isBranch = false, junctions?: { s0: number; s1: number; other: Track }[], allTracks?: Track[], quality: 'low' | 'high' = 'high'): Group {
+export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight: (x: number, z: number) => number, isBranch = false, junctions?: { s0: number; s1: number; other: Track; o0?: number; o1?: number; overlap?: boolean }[], allTracks?: Track[], quality: 'low' | 'high' = 'high'): Group {
   const g = new Group();
   const vis = mat.visual;
   const maps = surfaceMaps(vis.surface, vis.tint);
@@ -99,10 +99,20 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
       if (s < c.s0 || s > c.s1) continue;
       // (v25: from where the last point landed, as the points come in order along the gutter;
       // the whole-gutter search only when that misses. It ran for every point and made loading slow)
+      // (v26.1: and always from inside the other gutter's own part of the junction, the part the
+      // ball's physics opens up (ball.ts, sdfAndNormal). From wherever the last point had landed,
+      // the search could settle on another stretch of a winding tube 160 m away, decide this
+      // point wasn't in its hollow and leave the wall standing across the opening: the ball,
+      // riding up out of a riser into the gutter above, rolled half inside the floor. Founder: "only
+      // the top third of the ball was showing")
+      const lo = Math.max(0.3, c.o0 ?? 0), hi = Math.min(c.other.length - 0.3, c.o1 ?? c.other.length);
+      c.proj.reset(Math.max(lo, Math.min(hi, c.proj.s)));
       c.proj.project(ax, ay, az);
       if (Math.abs(c.proj.along) > 1.5) { c.proj.relocate(ax, ay, az); c.proj.project(ax, ay, az); }
-      if (Math.abs(c.proj.along) > 1.5 || c.proj.s < 0.2 || c.proj.s > c.other.length - 0.2) continue;
-      if (c.other.channelDepthLocal(c.proj.s, c.proj.x, c.proj.y) > 0.03) return true;
+      if (Math.abs(c.proj.along) > 1.5 || c.proj.s < lo || c.proj.s > hi) continue;
+      // ((v26.1) where two stretches merely run through each other: the hollow you can see)
+      if ((c.overlap ? c.other.visibleDepthLocal(c.proj.s, c.proj.x, c.proj.y) : c.other.channelDepthLocal(c.proj.s, c.proj.x, c.proj.y)) > 0.03) return true;
+      if (c.overlap) continue;
       // a tube split: the shared hollow above the rising divider (no fin hanging from the roof)
       track.frameAtS(s, cP, cT, cU, cR);
       const lx = (ax - cP.x) * cR.x + (ay - cP.y) * cR.y + (az - cP.z) * cR.z, ly = (ax - cP.x) * cU.x + (ay - cP.y) * cU.y + (az - cP.z) * cU.z;
@@ -122,7 +132,8 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   for (let i = 1; i < track.n; i++) if ((track.tubeK[i - 1] < 0.5) !== (track.tubeK[i] < 0.5) && !track.gap[i]) mouths.push(i * track.ds);
   const jAt = (s: number) => {
     let j = 0;
-    for (const c of carve) { const d = s < c.s0 ? c.s0 - s : s > c.s1 ? s - c.s1 : 0; const u = Math.max(0, 1 - d / 70); j = Math.max(j, u * u * (3 - 2 * u)); }
+    // ((v26.1) and, fading out over 30 m, where two stretches run through each other)
+    for (const c of carve) { const d = s < c.s0 ? c.s0 - s : s > c.s1 ? s - c.s1 : 0; const u = Math.max(0, 1 - d / (c.overlap ? 30 : 70)); j = Math.max(j, u * u * (3 - 2 * u)); }
     for (const m of mouths) { const u = Math.max(0, 1 - Math.abs(s - m) / 45); j = Math.max(j, u * u * (3 - 2 * u)); }
     return j;
   };
@@ -160,12 +171,47 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     for (let k = 1; k + 1 < poly.length; k++) out.push(poly[0], poly[k], poly[k + 1]);
   };
   let runStart = -1;
+  // (v26.1) A CASTING, NOT A SKETCH: the rows of the lining follow the gutter closely enough that
+  // the surface you see is the surface the ball rolls on, to 2 cm. Rows are `step` samples apart
+  // (3 m in the colony's long tubes) only while the gutter runs straight; where it bends (the
+  // bottom of a dip, a crest, a turn) they close up, down to every sample. A straight row-to-row
+  // panel across a 3 m dip stood up to a quarter of a metre above the floor the ball was rolling
+  // on, and the ball rolled through it. Founder: "the ball cannot sink below the floor".
+  const TOL = 0.02, Wt = prof.a + prof.rc, probe = [[0, 0], [-Wt, prof.H], [Wt, prof.H], [0, prof.H + Wt]];
+  const bP = new Vector3(), bT = new Vector3(), bU = new Vector3(), bR = new Vector3();
+  const at = (i: number, k: number, out: number[]) => {
+    track.sample(i, bP, bT, bU, bR);
+    const [x, y] = probe[k];
+    out[0] = bP.x + bR.x * x + bU.x * y; out[1] = bP.y + bR.y * x + bU.y * y; out[2] = bP.z + bR.z * x + bU.z * y;
+  };
+  const qa = [0, 0, 0], qb = [0, 0, 0], qk = [0, 0, 0];
+  const bends = (i: number, j: number) => {
+    for (let k = 0; k < probe.length; k++) {
+      if (k === 3 && track.tubeK[i] < 0.5 && track.tubeK[j] < 0.5) continue; // (no roof to follow)
+      at(i, k, qa); at(j, k, qb);
+      for (let m = i + 1; m < j; m++) {
+        const f = (m - i) / (j - i);
+        at(m, k, qk);
+        if (Math.hypot(qa[0] + (qb[0] - qa[0]) * f - qk[0], qa[1] + (qb[1] - qa[1]) * f - qk[1], qa[2] + (qb[2] - qa[2]) * f - qk[2]) > TOL) return true;
+      }
+    }
+    return false;
+  };
+  const rowsOf = (from: number, to: number, step: number) => {
+    const out = [from];
+    for (let i = from; i < to;) {
+      let j = Math.min(to, i + step);
+      while (j > i + 1 && bends(i, j)) j--;
+      out.push(j); i = j;
+    }
+    return out;
+  };
   const emitRun = (from: number, to: number, step: number, withShell = true) => {
     const baseS = positions.length / 3;
     const baseO = shellPositions.length / 3;
     let rows = 0;
     const rowS: number[] = [];
-    for (let i = from; i <= to; i += step) {
+    for (const i of rowsOf(from, to, step)) {
       track.sample(i, P, T, U, R);
       const s = i * track.ds;
       const ring = ringFor(track.tubeK[i], track.wallL[i], track.wallR[i], track.widen[i]);
@@ -215,9 +261,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
           if (f2 !== fine) break;
           b++;
         }
-        let st = fine ? 1 : colony ? 6 : 2;
-        let to = b - ((b - a) % st);
-        if (to <= a) { to = b; st = 1; }
+        const st = fine ? 1 : colony ? 6 : 2, to = b;
         // (a colony tube's outside only shows near where it meets another gutter, round its
         // sinkhole and where it opens up into an open gutter)
         const sA = a * track.ds;
@@ -285,13 +329,14 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     ['position', 'normal', 'uv'].forEach((nm, k) => shellGeo.setAttribute(nm, new BufferAttribute(new Float32Array(pc.attrs[k][0]), pc.attrs[k][1])));
     shellGeo.setIndex(pc.idx);
     const shell = new Mesh(shellGeo, shellMat);
+    shell.name = 'gutterShell';
     shell.castShadow = vis.surface !== 'glass' && !colony;
     shell.receiveShadow = true;
     g.add(shell);
   }
 
   // ---- Tube splits: the shared roof over the rising divider, and the divider's top ----
-  { const sp = buildSplitRoofs(track, carve.map((c) => c.other).filter((o) => !allTracks || allTracks.indexOf(track) < allTracks.indexOf(o)), carve, shellMat); if (sp) g.add(sp); }
+  { const real = carve.filter((c) => !c.overlap), sp = buildSplitRoofs(track, real.map((c) => c.other).filter((o) => !allTracks || allTracks.indexOf(track) < allTracks.indexOf(o)), real, shellMat); if (sp) g.add(sp); }
 
   // ---- Liquid surface (water world) ----
   // (v25) no water in the colony's tubes: a sheet of it lying across a plunge, a climb or the
@@ -1291,18 +1336,27 @@ function buildCheckpointPosts(track: Track, s: number) {
  * between the two pipe crowns) and the top face of the divider as it rises
  * from the floor, along the junction. Built once, by the parent pipe.
  */
-function buildSplitRoofs(track: Track, others: Track[], carve: { s0: number; s1: number; other: Track; proj: TrackProjector }[], mat: MeshStandardMaterial): Mesh | null {
+function buildSplitRoofs(track: Track, others: Track[], carve: { s0: number; s1: number; other: Track; proj: TrackProjector; o0?: number; o1?: number }[], mat: MeshStandardMaterial): Mesh | null {
   const pos: number[] = [], nrm: number[] = [], idx: number[] = [];
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
   const prof = track.profile, H = prof.H, W = prof.a + prof.rc;
   for (const c of carve) {
     if (!others.includes(c.other)) continue;
     let prev: number[] | null = null;
+    const ob = c.other.profile, Wb = ob.a + ob.rc;
+    // (v26.1) a pipe whose walls stand straight up to its crown (the colony's, lower than they're
+    // wide): the divider's top meets them where they really are, not on a circle round the crown
+    // (it stood a metre inside the pipe there, and the ball riding the wall went through it)
+    const sweep = prof.H < W || ob.H < Wb || Math.abs(prof.H - ob.H) > 0.05 || Math.abs(W - Wb) > 0.05;
+    const wallX = (p: GutterProfile, y: number) => { const w = p.a + p.rc; return y >= p.H ? Math.sqrt(Math.max(0, w * w - (y - p.H) ** 2)) : y >= p.rc ? w : p.a + Math.sqrt(Math.max(0, p.rc * p.rc - (p.rc - y) ** 2)); };
+    const lo = Math.max(0.3, c.o0 ?? 0), hi = Math.min(c.other.length - 0.3, c.o1 ?? c.other.length);
     for (let s = Math.max(0, c.s0); s <= Math.min(track.length, c.s1); s += 1) {
       track.frameAtS(s, P, T, U, R);
-      // the other pipe's centreline point beside this one
+      // the other pipe's centreline point beside this one ((v26.1) looked for in its own part of
+      // the junction first, as the lining is cut: a whole-gutter search can pick another stretch)
       const ex = P.x + U.x * H, ey = P.y + U.y * H, ez = P.z + U.z * H;
-      c.proj.relocate(ex, ey, ez); c.proj.project(ex, ey, ez);
+      c.proj.reset(Math.max(lo, Math.min(hi, c.proj.s))); c.proj.project(ex, ey, ez);
+      if (Math.abs(c.proj.along) >= 2) { c.proj.relocate(ex, ey, ez); c.proj.project(ex, ey, ez); }
       const f = Math.abs(c.proj.along) < 2 ? splitFill(track, s, c.other, c.proj.s, 0, H) : null;
       if (!f) { prev = null; continue; }
       const bx = f.bx, by = f.by, dx = bx, dy = by - H, L = Math.hypot(dx, dy) || 1;
@@ -1312,19 +1366,26 @@ function buildSplitRoofs(track: Track, others: Track[], carve: { s0: number; s1:
       // the divider's top: between the two pipe walls at the ridge height
       const side = Math.sign(bx) || 1;
       const hA = f.hs - H, hB = f.hs - by;
-      const ca = Math.abs(hA) < W ? [side * Math.sqrt(W * W - hA * hA), f.hs] : null;
-      const cb = Math.abs(hB) < W ? [bx - side * Math.sqrt(W * W - hB * hB), f.hs] : null;
-      const cap = ca && cb && (cb[0] - ca[0]) * side > 0.02 ? [ca, cb] : [[bx / 2, f.hs], [bx / 2, f.hs]];
-      const pts = [a, b, cap[0], cap[1]].map(([x, y]) => [P.x + R.x * x + U.x * y, P.y + R.y * x + U.y * y, P.z + R.z * x + U.z * y]);
+      const ca = sweep ? [side * wallX(prof, f.hs), f.hs] : Math.abs(hA) < W ? [side * Math.sqrt(W * W - hA * hA), f.hs] : null;
+      const cb = sweep ? [bx - side * wallX(ob, f.hs - (by - ob.H)), f.hs] : Math.abs(hB) < W ? [bx - side * Math.sqrt(W * W - hB * hB), f.hs] : null;
+      const real = !!(ca && cb && (cb[0] - ca[0]) * side > 0.02);
+      // ((v26.1) a ridge, as the physics has it (SPLIT.ridge): highest midway, sloping to each wall)
+      const xm = bx / 2, rh = (x: number) => f.hs - SPLIT.ridge * Math.abs(x - xm);
+      const cap = real ? [[ca![0], rh(ca![0])], [xm, f.hs], [cb![0], rh(cb![0])]] : [[xm, f.hs], [xm, f.hs], [xm, f.hs]];
+      const pts = [a, b, cap[0], cap[1], cap[2]].map(([x, y]) => [P.x + R.x * x + U.x * y, P.y + R.y * x + U.y * y, P.z + R.z * x + U.z * y]);
       const row = pos.length / 3;
       for (const q of pts) pos.push(q[0], q[1], q[2]);
-      nrm.push(-U.x, -U.y, -U.z, -U.x, -U.y, -U.z, U.x, U.y, U.z, U.x, U.y, U.z);
+      nrm.push(-U.x, -U.y, -U.z, -U.x, -U.y, -U.z, U.x, U.y, U.z, U.x, U.y, U.z, U.x, U.y, U.z);
+      // ((v26.1) two rows a metre apart join only where they follow on: a divider top that has
+      // closed up to nothing (the pipes' walls cross below the ridge) isn't joined to one that
+      // hasn't, nor anything that jumps; those made long slivers slanting across the hollow)
+      const near = (k: number) => prev && Math.hypot(pos[(prev[0] + k) * 3] - pos[(row + k) * 3], pos[(prev[0] + k) * 3 + 1] - pos[(row + k) * 3 + 1], pos[(prev[0] + k) * 3 + 2] - pos[(row + k) * 3 + 2]) < 3;
       if (prev) {
         const p0 = prev[0];
-        idx.push(p0, p0 + 1, row, p0 + 1, row + 1, row);           // roof
-        idx.push(p0 + 2, p0 + 3, row + 2, p0 + 3, row + 3, row + 2); // divider top
+        if (near(0) && near(1)) idx.push(p0, p0 + 1, row, p0 + 1, row + 1, row);                             // roof
+        if (real && prev[1] && near(2) && near(3) && near(4)) idx.push(p0 + 2, p0 + 3, row + 2, p0 + 3, row + 3, row + 2, p0 + 3, p0 + 4, row + 3, p0 + 4, row + 4, row + 3); // divider top
       }
-      prev = [row];
+      prev = [row, real ? 1 : 0];
     }
   }
   if (!idx.length) return null;

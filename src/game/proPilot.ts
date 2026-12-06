@@ -312,7 +312,7 @@ export class ProPilot {
     const lg = tr.layout.guide;
     if (lg && lg.kind === 'level' && climb === 0 && this.takeRisers) {
       for (const j of ball.junctions) {
-        if (j.a !== ball.activeIndex || j.bS[0] !== 0 || j.sink) continue;
+        if (j.a !== ball.activeIndex || j.bS[0] !== 0 || j.sink || j.overlap) continue;
         const rg = ball.tracks[j.b].layout.guide;
         if (!rg || rg.kind !== 'riser') continue;
         const d = j.aS[0] - s, rp = ball.projs[j.b];

@@ -365,6 +365,7 @@ export class Colony {
       if (pts.length) cum.push(cum[cum.length - 1] + P.distanceTo(pts[pts.length - 1])); else cum.push(0);
       pts.push(P); ups.push(Up.normalize()); parS.push(Math.min(t, meta.t1)); bank.push(r.bank); tube.push(r.tube);
     }
+    unkink(pts, cum);
     return { kind, ...meta, pts, ups, parS, cum, bank, tube };
   }
 
@@ -380,6 +381,7 @@ export class Colony {
       if (pts.length) cum.push(cum[cum.length - 1] + P.distanceTo(pts[pts.length - 1])); else cum.push(0);
       pts.push(P); ups.push(Up.normalize()); parS.push(t); bank.push(r.bank); tube.push(r.tube);
     }
+    unkink(pts, cum);
     return { kind, ...meta, t1: parS[parS.length - 1], pts, ups, parS, cum, bank, tube };
   }
   /** Spine metres between main-course metres a and b. */
@@ -456,5 +458,63 @@ export class Colony {
       const tube = up === 0 && u > L - COLONY.merge * 0.6 ? (A.tube > 0.5 ? 1 : 0) : 1;
       return { bank: A.bank * w, tube };
     });
+  }
+}
+
+/**
+ * (v26.1) NO CORNERS. Where the course above turns tighter than a tube runs out from under it,
+ * the tube's path (the course's, moved out and down) folds back and turns a corner in a metre or
+ * two (its points, each a step of the course above, crowd together there). The
+ * pipe's rings there cross each other, and the lining stood in the tube's own hollow, where the
+ * ball rolled through it. Each corner is rounded off (the path averaged over a few metres
+ * round it, a little wider each pass) until every bend has a radius of at least `minR`, leaving
+ * the first and last `keep` metres exactly as they were (where the tube meets the gutters it
+ * joins). Only the corners move; `cum` (the running length) is measured afresh.
+ */
+export function unkink(pts: Vector3[], cum: number[], minR = 7, keep = 14) {
+  const n = pts.length;
+  if (n < 24) return;
+  const a = new Vector3(), b = new Vector3(), q = new Vector3();
+  const at = (src: Vector3[], c: number[], s: number, out: Vector3) => {
+    const L = c[c.length - 1];
+    if (s <= 0) return out.copy(src[0]);
+    if (s >= L) return out.copy(src[src.length - 1]);
+    let lo = 0, hi = c.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= s) lo = m; else hi = m; }
+    return out.copy(src[lo]).lerp(src[hi], (s - c[lo]) / Math.max(1e-9, c[hi] - c[lo]));
+  };
+  // (only where the path turns back on itself: there its points, a step of the course above
+  // apart, crowd into a few centimetres. A bend that's just tight is the course's own shape)
+  const gaps = pts.slice(1).map((p, i) => p.distanceTo(pts[i])).sort((x, y) => x - y), typical = gaps[gaps.length >> 1];
+  const crowd = new Uint8Array(n);
+  for (let i = 4; i < n - 4; i++) if (cum[i + 4] - cum[i - 4] < 8 * typical * 0.4) for (let q = i - 24; q <= i + 24; q++) if (q >= 0 && q < n) crowd[q] = 1;
+  for (let pass = 0; pass < 10; pass++) {
+    const L = cum[n - 1], mark: number[] = [];
+    for (let i = 0; i < n; i++) {
+      if (!crowd[i] || cum[i] < keep || cum[i] > L - keep) continue;
+      at(pts, cum, cum[i] - 2, a); at(pts, cum, cum[i] + 2, b);
+      a.sub(pts[i]).negate(); b.sub(pts[i]);
+      const la = a.length(), lb = b.length();
+      if (la < 0.5 || lb < 0.5) { mark.push(cum[i]); continue; }
+      const ang = Math.acos(Math.max(-1, Math.min(1, a.dot(b) / (la * lb))));
+      if (ang > 1e-4 && (la + lb) / 2 / ang < minR) mark.push(cum[i]);
+    }
+    if (!mark.length) return;
+    const h = 3 + 1.5 * pass, src = pts.map((p) => p.clone()), c0 = cum.slice();
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const s = c0[i];
+      if (s < keep || s > L - keep) continue;
+      while (m < mark.length - 1 && mark[m] < s - 2 * h) m++;
+      if (Math.abs(mark[m] - s) > 2 * h) continue;
+      // (the averaging window narrows to nothing at the kept ends, so they don't move)
+      const w = Math.min(h, s - keep + 1, L - keep + 1 - s);
+      if (w <= 0.25) continue;
+      let sw = 0; pts[i].set(0, 0, 0);
+      for (let u = -w; u <= w + 1e-6; u += 0.25) { const f = w + 0.25 - Math.abs(u); pts[i].addScaledVector(at(src, c0, s + u, q), f); sw += f; }
+      pts[i].multiplyScalar(1 / sw);
+    }
+    cum[0] = 0;
+    for (let i = 1; i < n; i++) cum[i] = cum[i - 1] + pts[i].distanceTo(pts[i - 1]);
   }
 }
