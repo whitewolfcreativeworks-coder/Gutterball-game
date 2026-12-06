@@ -25,13 +25,16 @@ import type { BallPhysics } from '../physics/ball';
  * theme, so the plain fractal tubes stay the main event.
  */
 export type TubeTheme = 'lasers' | 'fireworks' | 'haunted' | 'pinball' | 'deadday' | 'ducky';
-const ORDER: TubeTheme[] = ['lasers', 'fireworks', 'deadday', 'haunted', 'ducky', 'pinball'];
+// ((v23) no rubber duckies and bubbles (they read as water: "that shouldn't be any of that on this
+// course"), only on the water world; no flickering ghosts: clean and smooth)
+const ORDER: TubeTheme[] = ['lasers', 'fireworks', 'deadday', 'pinball'];
 export interface ThemedTube { track: Track; s0: number; s1: number; theme: TubeTheme }
 
 /** Which tubes get which theme (deterministic per course). */
 export function pickThemedTubes(course: Course, worldId: string): ThemedTube[] {
   const ranges: { track: Track; s0: number; s1: number }[] = [];
   for (const t of course.all) {
+    if (t.layout.guide) continue; // (the colony's black-hole tubes are a show of their own)
     let start = -1;
     for (let i = 0; i <= t.n; i++) {
       const on = i < t.n && t.tubeK[i] > 0.9;
@@ -48,7 +51,7 @@ export function pickThemedTubes(course: Course, worldId: string): ThemedTube[] {
   const out: ThemedTube[] = [];
   ranges.forEach((r, k) => {
     const pick = ranges.length <= 2 ? k === ranges.length - 1 : k % 3 === 1;
-    if (pick && out.length < 3) out.push({ ...r, theme: ORDER[(h + out.length) % ORDER.length] });
+    if (pick && out.length < 3) out.push({ ...r, theme: worldId === 'water' && out.length === 0 ? 'ducky' : ORDER[(h + out.length) % ORDER.length] });
   });
   return out;
 }
@@ -63,12 +66,9 @@ varying vec2 vUv;
 float h1(float x){ return fract(sin(x * 91.7 + uSeed * 13.1) * 43758.5); }
 void main(){
   vec2 uv = vUv;
-  // glitch: now and then a horizontal band slips sideways
-  float band = floor(uv.y * 14.0 + floor(uTime * 9.0) * 3.0);
-  float slip = step(0.93 - uGlitch * 0.25, h1(band + floor(uTime * 7.0))) * (h1(band * 1.7) - 0.5) * 0.12;
-  uv.x += slip;
+  // ((v23) clean: no glitch bands slipping sideways; founder: "very clean and smooth graphics")
   // chromatic split: red and blue pulled a little apart at the edges
-  float sp = 0.006 + 0.01 * uGlitch;
+  float sp = 0.004;
   float r = texture2D(uMap, uv + vec2(sp, 0.0)).a;
   float g = texture2D(uMap, uv).a;
   float b = texture2D(uMap, uv - vec2(sp, 0.0)).a;
@@ -78,7 +78,7 @@ void main(){
   float scan = 0.72 + 0.28 * sin((uv.y + uTime * 0.35) * 260.0);
   float sweep = smoothstep(0.08, 0.0, abs(fract(uv.y - uTime * 0.6) - 0.5)) * 0.8;
   float a = max(max(r, g), b);
-  float flick = 0.88 + 0.12 * sin(uTime * 37.0 + uSeed * 5.0);
+  float flick = 0.96 + 0.04 * sin(uTime * 2.0 + uSeed * 5.0);
   gl_FragColor = vec4(col * (scan + sweep) * 1.6 * flick, a * uOpacity * (0.8 + 0.2 * scan));
 }`;
 
@@ -393,7 +393,7 @@ export class TubeThemes {
       const env = Math.min(1, h.age / 0.15) * Math.min(1, (1 - k) / 0.25);
       let op = env, glitch = 0.1;
       const pos = this.tmp.copy(h.base);
-      if (h.kind === 'haunted') { op *= Math.random() < 0.1 ? 0.2 : 1; glitch = 0.8; }
+      if (h.kind === 'haunted') glitch = 0.2;
       if (h.kind === 'pinball') { const pop = 1 + 0.35 * Math.max(0, 1 - h.age / 0.15); h.mesh.scale.copy(h.scale).multiplyScalar(pop); glitch = 0.3; }
       if (h.kind === 'ducky') { pos.y += Math.sin(time * 3 + h.bob) * 0.35; h.mesh.rotation.z = Math.sin(time * 2.4 + h.bob) * 0.15; }
       if (h.kind === 'deadday') { const pulse = 1 + 0.06 * Math.sin(time * 4 + h.bob); h.mesh.scale.copy(h.scale).multiplyScalar(pulse); }

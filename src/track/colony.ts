@@ -49,7 +49,7 @@ export const COLONY = {
   /** How far a level weaves either side (m) and how long one weave is. */
   weave: 18, wave: 380,
   /** Clearance under anything else on the course (m), and the steepest a level is pushed deeper (rise/run). */
-  clear: 4, grade: 0.07,
+  clear: 4, grade: 0.07, maxSlope: 0.8,
 };
 
 export interface ColonyLevelSpec {
@@ -68,8 +68,11 @@ export interface ColonySpec {
   levels: ColonyLevelSpec[];
   sinks: ColonySinkSpec[];
   risers: ColonyRiserSpec[];
-  /** Extra stretches (main-course segment labels) the levels don't follow under, besides loops, rolls, lifts and helixes. */
+  /** Extra stretches the levels don't follow under (main-course segment labels, or '#k' by index), besides loops, rolls, lifts and helixes. */
   bridges?: string[];
+  /** How steeply the levels may dive deeper to pass under something, and their steepest slope (defaults: COLONY.grade, COLONY.maxSlope). */
+  grade?: number;
+  maxSlope?: number;
 }
 
 /** A colony tube's path, finely sampled over main-course metres (Track.buildGuide turns it into a gutter). */
@@ -191,8 +194,13 @@ export function colonyBridges(main: Track, extra: string[] = []): [number, numbe
     if (sg.lift) dropAfterLift = true;
     else if (dropAfterLift) { out.push([a - 40, b + 40]); if (!(sg.openSky || (sg.pitch ?? 0) <= -25)) dropAfterLift = false; return; }
     // (a tight helix: a level 45 m under one would meet its next turn; a wide sweeping one it follows round)
-    const helix = Math.abs(sg.yaw ?? 0) >= 270 && (b - a) / (Math.abs(sg.yaw ?? 0) * Math.PI / 180) < 70;
-    if (sg.loop || sg.roll || sg.lift || helix || (sg.label && extra.includes(sg.label))) out.push([a - 40, b + 40]);
+    // (a funnel bowl's two 252° halves count: together they're a tight 500° helix)
+    const helix = Math.abs(sg.yaw ?? 0) >= 240 && (b - a) / (Math.abs(sg.yaw ?? 0) * Math.PI / 180) < 70;
+    // (`extra` names segments by label, or by index as '#k')
+    // (a helix, or a stretch named by index, with a longer run-in and run-out: the levels drop
+    // what it drops over a longer straight line, not down a cliff)
+    if (helix || extra.includes(`#${k}`)) out.push([a - 60, b + 60]);
+    else if (sg.loop || sg.roll || sg.lift || (sg.label && extra.includes(sg.label))) out.push([a - 40, b + 40]);
   });
   // merge overlapping stretches
   out.sort((p, q) => p[0] - q[0]);
@@ -294,7 +302,8 @@ export class Colony {
     }
     const reach = 12 + 7 + COLONY.clear;     // gutter half-width (+walls) + tube half-width + clearance
     const above = 14, below = 2, tubeH = tubeTop(COLONY.profile) + 1;
-    const n = this.spine.n, raw = new Float64Array(n), Q = new Vector3();
+    const n = this.spine.n, raw = new Float64Array(n), Q = new Vector3(), grade = this.spec.grade ?? COLONY.grade;
+    this.limitSlope();
     for (let iter = 0; iter < 4; iter++) {
       raw.fill(0);
       for (let t = 0; t < n; t += 3) {
@@ -320,12 +329,29 @@ export class Colony {
       // ramp it in and out no steeper than `grade`, then round it off
       const e = new Float64Array(n);
       for (let t = 0; t < n; t++) e[t] = Math.max(raw[t], this.extra[t]);
-      for (let t = 1; t < n; t++) e[t] = Math.max(e[t], e[t - 1] - COLONY.grade);
-      for (let t = n - 2; t >= 0; t--) e[t] = Math.max(e[t], e[t + 1] - COLONY.grade);
+      for (let t = 1; t < n; t++) e[t] = Math.max(e[t], e[t - 1] - grade);
+      for (let t = n - 2; t >= 0; t--) e[t] = Math.max(e[t], e[t + 1] - grade);
       const r = 30, sm = new Float64Array(n);
       for (let t = 0; t < n; t++) { let a = 0, c = 0; for (let k = -r; k <= r; k++) { const j = Math.max(0, Math.min(n - 1, t + k)); a += e[j]; c++; } sm[t] = a / c; }
       for (let t = 0; t < n; t++) this.extra[t] = Math.max(sm[t], e[t] - 0.5);
+      this.limitSlope();
     }
+  }
+  /**
+   * No level climbs or drops steeper than COLONY.maxSlope along its own length (where the
+   * course above drops faster, round a bridged helix say, the levels start down sooner and
+   * run deeper): the levels' common height, the spine less the extra depth, is lowered to
+   * its slope-limited lower envelope over the spine's run on the map.
+   */
+  private limitSlope() {
+    const n = this.spine.n, H = new Float64Array(n), sp = this.spine, Q = this.tmp, g = this.spec.maxSlope ?? COLONY.maxSlope;
+    // (over the spine's run on the map: a bridge across a helix can drop steeply in a short way)
+    const run = new Float64Array(n), P = sp.P;
+    for (let t = 1; t < n; t++) run[t] = Math.max(0.05, Math.hypot(P[t * 3] - P[t * 3 - 3], P[t * 3 + 2] - P[t * 3 - 1]));
+    for (let t = 0; t < n; t++) H[t] = sp.at(t, Q).y - this.extra[t];
+    for (let t = 1; t < n; t++) H[t] = Math.min(H[t], H[t - 1] + g * run[t]);
+    for (let t = n - 2; t >= 0; t--) H[t] = Math.min(H[t], H[t + 1] + g * run[t + 1]);
+    for (let t = 0; t < n; t++) this.extra[t] = Math.max(this.extra[t], sp.at(t, Q).y - H[t]);
   }
 
   // ---- the paths ----

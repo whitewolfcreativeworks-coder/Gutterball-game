@@ -3,6 +3,7 @@ import {
   Mesh, MeshStandardMaterial, MeshPhysicalMaterial, Quaternion, Vector3, Color, CanvasTexture, SRGBColorSpace, PlaneGeometry, TorusGeometry, AdditiveBlending, EdgesGeometry, LineSegments, LineBasicMaterial, RepeatWrapping, type Material,
 } from 'three';
 import { TrackProjector, NET, PIT, splitFill, type Track } from '../track/track';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { profileRing, halfWidth } from '../track/profile';
 import type { MaterialProfile } from '../physics/materials';
 import { SKY_THEMES } from './sky';
@@ -37,6 +38,11 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
     });
   if (maps.alphaMap) (surfaceMat as MeshStandardMaterial).alphaMap = maps.alphaMap;
   if (maps.map) { (surfaceMat as MeshStandardMaterial).color?.set(0xffffff); }
+  // (v23) where a colony tube starts on, or merges into, another gutter their floors coincide:
+  // it sits a hair behind (a chute or riser behind a level, a level behind the course above),
+  // so the two never flicker against each other
+  const zBack = track.layout.guide ? (track.layout.guide.kind === 'level' ? 1 : 2) : 0;
+  if (zBack) { surfaceMat.polygonOffset = true; surfaceMat.polygonOffsetFactor = zBack; surfaceMat.polygonOffsetUnits = zBack * 2; }
 
   const prof = track.profile;
   // (v23) the colony's long tubes: a lighter ring, rows every 3 m on the straight runs, no
@@ -223,12 +229,17 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
 
   const shellPieces = pieces(shellIdx, (v) => shellUvs[v * 2 + 1] * TILE, [[shellPositions, 3], [shellNormals, 3], [shellUvs, 2]]);
   const shellColor = new Color(vis.tint).multiplyScalar(vis.surface === 'wood' ? 0.62 : 0.8);
-  const shellMat = new MeshStandardMaterial({
-    color: vis.surface === 'glass' ? 0xbfe8f0 : shellColor, map: vis.surface === 'glass' ? null : maps.map, roughness: Math.min(1, vis.roughness + 0.2), metalness: vis.metalness,
-    transparent: !!vis.transparent, opacity: vis.surface === 'glass' ? 0.25 : (vis.opacity ?? 1), side: DoubleSide,
-    alphaTest: maps.alphaMap ? 0.5 : 0, depthWrite: vis.surface !== 'glass',
-  });
-  if (maps.alphaMap) shellMat.alphaMap = maps.alphaMap;
+  // (a colony tube's outside only shows where tubes meet: a dark glass in its own glow, not the
+  // world's planks, so a fork reads as one clean neon tube)
+  const shellMat = colony
+    ? new MeshStandardMaterial({ color: 0x07040d, emissive: pal[0], emissiveIntensity: 0.22, roughness: 0.55, metalness: 0.3, side: DoubleSide })
+    : new MeshStandardMaterial({
+      color: vis.surface === 'glass' ? 0xbfe8f0 : shellColor, map: vis.surface === 'glass' ? null : maps.map, roughness: Math.min(1, vis.roughness + 0.2), metalness: vis.metalness,
+      transparent: !!vis.transparent, opacity: vis.surface === 'glass' ? 0.25 : (vis.opacity ?? 1), side: DoubleSide,
+      alphaTest: maps.alphaMap ? 0.5 : 0, depthWrite: vis.surface !== 'glass',
+    });
+  if (maps.alphaMap && !colony) shellMat.alphaMap = maps.alphaMap;
+  if (zBack) { shellMat.polygonOffset = true; shellMat.polygonOffsetFactor = zBack; shellMat.polygonOffsetUnits = zBack * 2; }
   for (const pc of shellPieces) {
     if (!pc.idx.length) continue;
     const shellGeo = new BufferGeometry();
@@ -250,8 +261,8 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   g.add(buildRibs(track, mat, theme));
 
   // ---- (v21) Pitfalls: a glowing rim round each sinkhole, and rings down the plunge ----
-  { const pr = buildSinkholes(track); if (pr) g.add(pr); }
-  if (depth && gk !== 'riser') { const dr = buildDiveRings(track, depth); if (dr) g.add(dr); }
+  { const pr = buildSinkholes(track); if (pr) g.add(mergeByMaterial(pr)); }
+  if (depth && gk !== 'riser') { const dr = buildDiveRings(track, depth); if (dr) g.add(mergeByMaterial(dr)); }
 
   // ---- (v21) Neon rim lines along the wall tops: the edge the ball can't rise past ----
   { const rim = buildRimLights(track, theme); if (rim) { g.add(rim); g.userData.rim = (rim.material as ShaderMaterial).uniforms; } }
@@ -611,6 +622,19 @@ function buildRimLights(track: Track, theme: { a: number }): Mesh | null {
  * aiming for. Bright enough to read at 250 km/h down a dark pipe.
  */
 /** How many levels down a gutter is (0 for the main course and its branches). */
+/** (v23) One draw call per material: a group of world-placed meshes (rings, rims, chevrons) merged. */
+function mergeByMaterial(g: Group): Group {
+  const by = new Map<Material, BufferGeometry[]>();
+  for (const c of g.children) { const m = c as Mesh; if (!m.isMesh) continue; const mat = m.material as Material; (by.get(mat) ?? by.set(mat, []).get(mat)!).push(m.geometry.index ? m.geometry : m.geometry); }
+  const out = new Group();
+  for (const [mat, geos] of by) {
+    const merged = geos.length > 1 ? mergeGeometries(geos.map((q) => (q.index ? q.toNonIndexed() : q)).map((q) => { for (const k of Object.keys(q.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') q.deleteAttribute(k); return q; })) : geos[0];
+    if (merged) out.add(new Mesh(merged, mat));
+    for (const q of geos) if (q !== merged) q.dispose();
+  }
+  return out;
+}
+
 function lowerLevel(track: Track) {
   const g = track.layout.guide;
   if (g) return g.kind === 'riser' ? Math.max(1, g.from) : g.level;

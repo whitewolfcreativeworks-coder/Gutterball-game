@@ -16,7 +16,8 @@
  *
  * Run it again whenever a course's shape or the ball's physics changes (the
  * orb-lines test in tests/orbs.test.ts says when a line no longer fits).
- * ORB_LINE_WORLDS=wood,ice records only those (the rest are kept).
+ * ORB_LINE_WORLDS=wood,ice records only those (the rest are kept); ORB_LINE_CHANGED=1 only
+ * the gutters whose shape has changed.
  * ORB_LINE_OUT=file.json writes just the recorded lines as JSON instead (for
  * recording groups of worlds in parallel, then merging).
  */
@@ -111,6 +112,9 @@ it('record the orb lines', () => {
     // (a gutter that's gone from the course takes its line with it)
     for (const key of Object.keys(out)) if (key.startsWith(`${mainId}/`)) delete out[key];
     course.all.forEach((tr, k) => {
+      // (ORB_LINE_CHANGED=1: a gutter whose shape hasn't changed keeps its line)
+      const was = ORB_LINE_DATA[`${mainId}/${tr.layout.id}`];
+      if (process.env.ORB_LINE_CHANGED && was && was.key === trackKey(tr)) { out[`${mainId}/${tr.layout.id}`] = mine[`${mainId}/${tr.layout.id}`] = was; return; }
       const ex: [number, number][] = course.junctions.flatMap((j) => (j.a === k ? [j.aS] : j.b === k ? [j.bS] : []));
       const m = Math.floor(tr.length / LINE_STEP) + 1;
       // 1. NATURAL: hands off everywhere (a pitfall's lower route is a pipe all the way: ridden from its sinkhole down)

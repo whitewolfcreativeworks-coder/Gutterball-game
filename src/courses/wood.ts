@@ -192,7 +192,7 @@ export const WOOD_COURSE: CourseLayout = {
       { id: 'deep', name: 'The Deep', depth: 135, cap: 38, phase: 250 },
     ],
     sinks: [
-      // the main course: seven sinkholes down to the Root Tunnels
+      // the main course: ten sinkholes down to the Root Tunnels
       { id: 'rootCellar', name: 'The Root Cellar', from: 0, at: 'plunge', s: 100 },
       { id: 'badgerSett', name: 'The Badger Sett', from: 0, at: 'barrier', s: 30, side: -1 },
       { id: 'rabbitHole', name: 'The Rabbit Hole', from: 0, at: 'offset', s: 30, side: 1 },
@@ -200,6 +200,10 @@ export const WOOD_COURSE: CourseLayout = {
       { id: 'foxhole', name: 'The Foxhole', from: 0, at: 'woodFork', s: 90, side: -1 },
       { id: 'sawdustPit', name: 'The Sawdust Pit', from: 0, at: 'burrowOut', s: 35, side: -1 },
       { id: 'sawpit', name: 'The Sawpit', from: 0, at: 'logs', s: 55, side: 1 },
+      // (v24, founder: "I was able to avoid most of them... there could be a few more")
+      { id: 'knothole', name: 'The Knothole', from: 0, at: 'start', s: 640, side: -1 },
+      { id: 'stump', name: 'The Stump', from: 0, at: 'start', s: 1700, side: 1 },
+      { id: 'bearDen', name: 'The Bear Den', from: 0, at: 'start', s: 5720, side: -1 },
       // the Root Tunnels: five down to the Warrens
       { id: 'underburrow', name: 'The Underburrow', from: 1, at: 'start', s: 1820 },
       { id: 'mineshaft', name: 'The Mineshaft', from: 1, at: 'start', s: 3060, side: 1 },

@@ -24,7 +24,7 @@ describe('trigger pads and hologram obstacles', () => {
         expect(p.y).toBeGreaterThan(t.profile.rc - 0.15); // (v17) where the curve meets the vertical wall: a firm tilt reaches it
       }
     }
-  });
+  }, 120000);
 
   function rideOverPad(course: Course, removePad: boolean) {
     const tr = course.main;

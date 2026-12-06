@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke": "node scripts/smoke.mjs",
-    "orb-lines": "vitest run --config tools/vitest.config.ts orb-lines"
+    "orb-lines": "vitest run --config tools/vitest.config.ts orb-lines",
+    "colony-plan": "PLAN_VET=1 vitest run --config tools/vitest.config.ts colony-plan"
   },
   "repository": {
     "type": "git",

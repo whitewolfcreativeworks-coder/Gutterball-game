@@ -47,12 +47,31 @@ Left/right tube splits never felt good: at speed in a pipe it's hard to tell wha
 
 | Level | Depth under the course | Slow current | Sinkholes in it | Ways back up |
 |---|---|---|---|---|
-| **Timberline Run** (the main course) | — | none | **7**: the Root Cellar, the Badger Sett, the Rabbit Hole, the Old Well, the Foxhole, the Sawdust Pit, the Sawpit | — |
+| **Timberline Run** (the main course) | — | none | **10**: the Root Cellar, the Knothole, the Badger Sett, the Rabbit Hole, the Stump, the Old Well, the Foxhole, the Sawdust Pit, the Sawpit, the Bear Den | — |
 | **The Root Tunnels** (cyan and violet) | 45 m | 55 m/s (about 200 km/h) | **5**: the Underburrow, the Mineshaft, the Drain, the Cistern, the Dungeon | **2** to the main course: Sap Rise, the Chimney |
 | **The Warrens** (violet) | 90 m | 46 m/s | **3**: the Plughole, the Abyss, the Black Pit | **2** to the Root Tunnels: the Root Ladder, the Mole Run |
 | **The Deep** (magenta and orange) | 135 m | 38 m/s | **none**: the slowest ride to the finish | **2** to the Warrens: the Updraft, the Lantern Shaft |
 
-That makes 15 sinkholes (three times v22's five) and 6 risers. The top is the hardest and the fastest; each level down is easier and slower. Fall early and you'd better take a riser.
+That makes 18 sinkholes and 6 risers (v23 had 15; v24 added the Knothole, the Stump and the Bear Den: "there could be a few more per course"). The top is the hardest and the fastest; each level down is easier and slower. Fall early and you'd better take a riser.
+
+**Every world has its colony (v24).** "You're gonna do the same effect on all of the courses, right?" (founder, 2026-12-05). `tools/colony-plan.test.ts` lays each one out from the course's own shape and writes `src/courses/colonyData.ts`: sinkholes on the calm stretches, fewer each level down, risers back up where there's room. Then it checks its own work. Nothing may run into anything, and it rides every tube: roll into a sinkhole and you go down, jump it or ride a wall round it and you stay up, follow a riser and you climb, and you're never lost. Whatever fails is dropped. Each level has its own names (the Storm Drains and the Sewers under Concrete, the Crypts and the Catacombs under Polished Stone, the Dune Tunnels and the Buried City under Sand). Sheet Metal is loops end to end, so it has one level, and Glass has two.
+
+| World | Levels | Sinkholes per level (top first) | Risers |
+|---|---|---|---|
+| Wood (by hand) | 3 | 10 / 5 / 3 | 6 |
+| Concrete | 3 | 4 / 2 / 1 | 1 |
+| Sheet Metal | 1 | 1 | 0 |
+| Ice | 3 (60 m apart, straight under the course) | 4 / 4 / 3 | 4 |
+| Water | 3 | 5 / 4 / 2 | 3 |
+| Glass | 2 | 3 / 1 | 0 |
+| Rubber | 3 | 3 / 1 / 1 | 1 |
+| Sand | 3 | 7 / 3 / 2 | 2 |
+| Mud | 3 | 4 / 3 / 2 | 1 |
+| Polished Stone | 3 | 2 / 1 / 1 | 0 |
+| Steel Grating | 3 | 6 / 4 / 1 | 4 |
+| Snow | 3 | 8 / 5 / 2 | 2 |
+
+108 sinkholes and 24 risers in all.
 
 **A sinkhole** (`ColonySinkSpec`). You see it coming: violet rings round the rim, chevrons on the floor, a glow dipping in, rings of light down its throat. The floor sags 12 m over 70 m, then the chute plunges to the level below.
 - Jump it: a jump at the edge, then flick again at the top of it (the double jump's float carries you over).
@@ -93,7 +112,7 @@ Designed gap jumps and kickers keep their flight. Rolling into any of the 15 sin
 **Racing.** Several balls fit side by side in the 19 m gutter. Falling a level is how you lose a race, a riser is how you claw it back, and jumping clean is how you win it.
 
 **Next:**
-1. **The other eleven worlds.** A colony under each, each with its own character, and a split here and there.
+1. **Richer colonies on the other worlds.** The planner keeps only what it can prove works, so some worlds have few risers (none on Sheet Metal, Glass and Polished Stone yet). More ways back up, placed by hand where the planner can't find room.
 2. **Seeing the colony.** A minimap of the levels, showing which one you're on and where the risers are.
 3. **Riser feel in play.** On a phone, check how easy it is to keep to a side and follow the riser out.
 

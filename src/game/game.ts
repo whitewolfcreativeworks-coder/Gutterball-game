@@ -188,7 +188,8 @@ export class Game {
       j.a === idx ? [{ s0: j.aS[0], s1: j.aS[1], other: cg.all[j.b] }] : j.b === idx ? [{ s0: j.bS[0], s1: j.bS[1], other: cg.all[j.a] }] : []);
     this.trackGroup = buildTrackGroup(this.track, this.material, this.world.groundHeight, false, carveFor(0), cg.all, this.quality);
     this.scene.add(this.trackGroup);
-    this.branchGroups = cg.branches.map((t, k) => { const g = buildTrackGroup(t, this.material!, this.world!.groundHeight, true, carveFor(k + 1), cg.all, this.quality); this.scene.add(g); return g; });
+    this.trackGroup.name = `track:${this.track.layout.id}`;
+    this.branchGroups = cg.branches.map((t, k) => { const g = buildTrackGroup(t, this.material!, this.world!.groundHeight, true, carveFor(k + 1), cg.all, this.quality); g.name = `track:${t.layout.id}`; this.scene.add(g); return g; });
     this.post.setScene(this.scene, this.camera.cam);
     this.run = new Run(this.courseGeo, this.material, {}, BALLS[this.ballId]);
     this.run.onPhase = (p) => {
@@ -532,6 +533,41 @@ export class Game {
   private static padHintShown = false;
   private static orbHintShown = false;
 
+  /**
+   * (v23) THE COLONY RUNS UNDERGROUND. Down in one of its tubes the camera is under the land:
+   * the land, the lake (a flat sheet of water that would slice straight through the tube) and
+   * everything on the surface are hidden, and only the colony is drawn. Up on the surface the
+   * levels (buried under the land) are hidden, all but where they start, under a sinkhole.
+   * Founder: "there's definitely glitching going on ... inside the tubes ... it almost seems
+   * like there's supposed to be some water ... it should be very clean and smooth graphics."
+   */
+  private underground: boolean | null = null;
+  private colonyVisibility() {
+    const cg = this.courseGeo, w = this.world, b = this.run?.ball;
+    if (!cg?.colony || !w || !b) return;
+    const cam = this.camera.cam.position;
+    // (a couple of metres either way before it switches, so it never flickers at the surface)
+    const gy = w.groundHeight(cam.x, cam.z);
+    const under = !!b.track.layout.guide && (this.underground ? cam.y < gy + 1 : cam.y < gy - 2);
+    if (under === this.underground) return;
+    this.underground = under;
+    for (const o of w.group.children) if (o.name === 'terrain' || o.name === 'lake' || o.name === 'scenery') o.visible = !under;
+    w.sky.mesh.visible = !under && !this.underwater;
+    if (this.trackGroup) this.trackGroup.visible = !under;
+    cg.branches.forEach((tr, k) => {
+      const g = this.branchGroups[k], gd = tr.layout.guide;
+      if (!gd) { g.visible = !under; return; }
+      g.visible = true;
+      // a level's buried pieces: only from underground (its first ~300 m, under its sinkhole, always)
+      if (gd.kind === 'level') for (const c of g.children) {
+        if (!(c as Mesh).isMesh) continue;
+        const geo = (c as Mesh).geometry; if (!geo.boundingSphere) geo.computeBoundingSphere();
+        const near0 = geo.boundingSphere!.center.distanceTo(new Vector3(tr.P[0], tr.P[1], tr.P[2])) < 320;
+        c.visible = under || near0;
+      }
+    });
+  }
+
   private frame = (now: number) => {
     requestAnimationFrame(this.frame);
     // ?fixed=1 makes every frame exactly 1/60 s (deterministic captures on slow software GPUs)
@@ -681,6 +717,7 @@ export class Game {
       if (this.lastRib >= 0 && this.mode !== 'attract' && !this.paused && !b.track.isTunnel(b.proj.s)) this.audio.whoosh(Math.min(1, b.v.length() / 30));
       this.lastRib = rib;
     }
+    this.colonyVisibility();
     // Shadow camera follows the ball
     if (this.world) {
       const sun = this.world.sun;
