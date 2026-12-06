@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Course, Track } from '../src/track/track';
 import { BallPhysics } from '../src/physics/ball';
 import { MATERIALS } from '../src/physics/materials';
-import { BALLS, BALL_ORDER, knock, knockVsSteel, knockSharpness, type BallId } from '../src/physics/balls';
+import { BALLS, BALL_ORDER, WEIGHT, knock, knockVsSteel, knockSharpness, type BallId } from '../src/physics/balls';
 import { Run } from '../src/game/run';
 import { ProPilot } from '../src/game/proPilot';
 import { CATALOG } from '../src/commerce/catalog';
@@ -75,8 +75,46 @@ describe('every ball rides every world differently', () => {
   });
 });
 
+describe('weight (v26.2): every ball 15% heavier, and a glass ball', () => {
+  /** A hop off the floor at speed (as off a bump, not your own jump): how long it stays up (s). */
+  function hop(id: BallId, w: number) {
+    const keep = WEIGHT.all; WEIGHT.all = w;
+    const b = new BallPhysics(straight(), MATERIALS.wood); b.kind = BALLS[id];
+    b.placeAt(40, 40); b.v.addScaledVector(b.proj.U, 12);
+    let t = 0;
+    for (let f = 0; f < 240 * 4; f++) { b.step(1 / 240, idle as any); if (f > 30 && b.contact) break; t += 1 / 240; }
+    WEIGHT.all = keep;
+    return t;
+  }
+  /** Your own jump at 20 m/s: how high the ball's underside gets above the floor (m). */
+  function jump(id: BallId) {
+    const b = new BallPhysics(straight(), MATERIALS.wood); b.kind = BALLS[id];
+    b.placeAt(40, 20);
+    for (let f = 0; f < 120; f++) b.step(1 / 240, idle as any);
+    let top = 0;
+    for (let f = 0; f < 240 * 3; f++) { b.step(1 / 240, { ...idle, jump: f < 4 } as any); top = Math.max(top, b.proj.y - b.tune.radius); if (f > 30 && b.contact) break; }
+    return top;
+  }
+  it('the glass ball: between rubber and steel in weight, a marble\'s bounce, slicker than steel', () => {
+    expect(BALLS.glass.heft).toBeGreaterThan(BALLS.rubber.heft);
+    expect(BALLS.glass.heft).toBeLessThan(BALLS.steel.heft);
+    expect(knock(BALLS.glass, 'metal', 0.5).e).toBeGreaterThan(0.8);
+    expect(BALLS.glass.grip).toBeLessThan(BALLS.steel.grip);
+    expect(BALL_ORDER).toContain('glass');
+  });
+  it('every ball is heavier: popped off the floor at speed it comes back down sooner', () => {
+    expect(WEIGHT.all).toBeCloseTo(1.15, 5);
+    for (const id of BALL_ORDER) expect(hop(id, WEIGHT.all), id).toBeLessThan(hop(id, 1) - 0.02);
+    // (and still each by its own weight: wood the lightest, steel the heaviest)
+    expect(hop('wood', WEIGHT.all)).toBeGreaterThan(hop('steel', WEIGHT.all));
+  });
+  it('every ball still jumps well clear of a 1.7 m block', () => {
+    for (const id of BALL_ORDER) expect(jump(id), id).toBeGreaterThan(2.5);
+  });
+});
+
 describe('every ball can rip every world (AUTO, middle pace)', () => {
-  for (const id of ['rubber', 'wood'] as BallId[]) {
+  for (const id of ['rubber', 'wood', 'glass'] as BallId[]) {
     for (const c of CATALOG) {
       it(`${BALLS[id].name} ball: ${c.world}`, () => {
         const run = new Run(new Course(c.layout()), MATERIALS[c.materialId], {}, BALLS[id]);

@@ -277,6 +277,29 @@ export function ballMaps(skin: string): { map: Texture; roughnessMap: Texture } 
     const rough = mk((u, v) => { const ring = ringAt(u, v) % 1; const k = 115 + Math.round(45 * Math.pow(1 - Math.min(1, Math.abs(ring - 0.5) * 2), 3)); return [k, k, k, 255]; });
     return { map: tex(colour, true), roughnessMap: tex(rough, false) };
   }
+  if (skin === 'glass') {
+    // (v26.2) A big cat's-eye marble: clear glass, three coloured vanes twisting through it from
+    // pole to pole (orange, blue, gold), so you can see it spin, and a few tiny seed bubbles
+    const vanes: [number, number, number][] = [[255, 128, 40], [60, 150, 255], [255, 210, 60]];
+    const vaneAt = (u: number, v: number) => {
+      for (let k = 0; k < 3; k++) {
+        const c = k / 3 + 0.12 * Math.sin(v * Math.PI * 2 + k) + 0.05 * (v - 0.5);
+        let d = Math.abs(((u - c) % 1 + 1.5) % 1 - 0.5);
+        const w = 0.035 * Math.sin(v * Math.PI); // thin at the poles, widest round the middle
+        if (d < w) return { k, f: 1 - d / Math.max(1e-6, w) };
+      }
+      return null;
+    };
+    const seed = (u: number, v: number) => { const h = Math.sin(Math.floor(u * 160) * 12.9898 + Math.floor(v * 80) * 78.233) * 43758.5453; return h - Math.floor(h) > 0.9975; };
+    const colour = mk((u, v) => {
+      const vn = vaneAt(u, v);
+      if (vn) { const c = vanes[vn.k], f = 0.55 + 0.45 * vn.f; return [Math.round(255 + (c[0] - 255) * f), Math.round(255 + (c[1] - 255) * f), Math.round(255 + (c[2] - 255) * f), 255]; }
+      if (seed(u, v)) return [250, 252, 255, 255];
+      return [236, 252, 246, 255]; // (a breath of green, like real glass)
+    });
+    const rough = mk((u, v) => { const k = vaneAt(u, v) ? 40 : 10; return [k, k, k, 255]; });
+    return { map: tex(colour, true), roughnessMap: tex(rough, false) };
+  }
   const tints: Record<string, [number, number, number]> = {
     steel: [235, 238, 242], gold: [255, 205, 120], copper: [240, 160, 120], obsidian: [70, 72, 80], aurora: [180, 230, 255],
   };

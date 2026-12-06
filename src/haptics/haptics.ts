@@ -112,7 +112,7 @@ export class HapticEngine {
 
   /** (v19) A rubber ball soaks up the track's texture; a wooden one a little. */
   private ballDamp = 1;
-  setBall(id: string) { this.ballDamp = id === 'rubber' ? 0.45 : id === 'wood' ? 0.85 : 1; }
+  setBall(id: string) { this.ballDamp = id === 'rubber' ? 0.45 : id === 'wood' ? 0.85 : id === 'glass' ? 0.95 : 1; }
 
   update(st: SensoryState, events: SensoryEvent[], dt: number) {
     this.budget = Math.min(0.3, this.budget + dt * 0.25);

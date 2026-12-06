@@ -6,7 +6,7 @@ import { AudioEngine } from './audio/audioEngine';
 import { HapticEngine } from './haptics/haptics';
 import { InputManager } from './input/input';
 import { screenAngle } from './input/input';
-import { CATALOG, courseById, CourseEntry, formatPrice } from './commerce/catalog';
+import { CATALOG, courseById, CourseEntry, formatPrice, freeToPlay } from './commerce/catalog';
 import { DevEntitlementSimulator, EntitlementService } from './commerce/entitlements';
 import { AdPlayback, createMockServer, drawSampleAd, getPlayerId, SAMPLE_CREATIVES } from './commerce/adRoom';
 import { REWARD_TABLE } from './commerce/adAccounting';
@@ -28,7 +28,7 @@ const audio = new AudioEngine();
 const haptics = new HapticEngine();
 const input = new InputManager(canvas);
 const game = new Game(canvas, audio, haptics, input);
-const entitlements = new EntitlementService(new DevEntitlementSimulator(), CATALOG.filter((c) => c.free).map((c) => c.id));
+const entitlements = new EntitlementService(new DevEntitlementSimulator(), CATALOG.filter(freeToPlay).map((c) => c.id));
 const adServer = createMockServer();
 const playerId = getPlayerId();
 const playback = new AdPlayback(adServer, playerId);
@@ -93,7 +93,7 @@ function starLine(courseId: string) {
   return `<span class="stars" aria-label="${starCount(b)} of 3 stars">${[1, 2, 4].map((m) => `<i class="${b & m ? 'on' : ''}">★</i>`).join('')}</span>`;
 }
 function ownedBadge(c: CourseEntry) {
-  if (c.free) return '<span class="badge free">FREE</span>';
+  if (freeToPlay(c)) return '<span class="badge free">FREE</span>';
   if (entitlements.isEntitled(c.id)) return '<span class="badge owned">OWNED · SIM</span>';
   return `<span class="badge price">${formatPrice(c)}</span>`;
 }
@@ -144,7 +144,7 @@ function renderMenu() {
       <span class="go">▶</span>
     </button>
     ${ballPicker()}
-    <div class="section-h"><h2>Physical worlds</h2><small>Tap to preview</small></div>
+    <div class="section-h"><h2>Physical worlds</h2><small>${COMMERCE_CONFIG.allWorldsFree ? 'Tap to play' : 'Tap to preview'}</small></div>
     <div class="worlds">
       ${CATALOG.map((c, i) => `
         <button class="world" data-act="detail" data-id="${c.id}">
@@ -161,7 +161,7 @@ function renderMenu() {
       <button data-act="garage">Garage<small>Cosmetics</small></button>
       <button data-act="settings">Settings<small>Controls</small></button>
     </div>
-    <div class="footnote">No ads during play · Wood is free forever · Other worlds are optional<br/>Development build — purchases &amp; ad credits are simulated</div>`;
+    <div class="footnote">${COMMERCE_CONFIG.allWorldsFree ? 'No ads during play · Every world is free' : 'No ads during play · Wood is free forever · Other worlds are optional'}<br/>Development build — ${COMMERCE_CONFIG.allWorldsFree ? 'ad credits are simulated' : 'purchases &amp; ad credits are simulated'}</div>`;
 }
 
 // ----- HUD -----
@@ -449,7 +449,7 @@ function renderDetail() {
         ${owned ? `<button class="btn primary" data-act="play" data-id="${c.id}">Play</button>` : `<button class="btn primary" data-act="buy" data-id="${c.id}">Buy ${formatPrice(c)} <span class="sim" style="margin-left:6px">simulated</span></button>`}
         <button class="btn" data-act="closeDetail">Back</button>
       </div>
-      <div class="note">${c.free ? 'Included free, permanently — a complete course, not a trial.' : `Watching the preview never grants ownership. This development build uses a purchase <b>simulator</b>: no money is charged and no store is contacted. Real purchases will use the App Store / Google Play.`}</div>
+      <div class="note">${c.free ? 'Included free, permanently — a complete course, not a trial.' : freeToPlay(c) ? 'Free to play — a complete course.' : `Watching the preview never grants ownership. This development build uses a purchase <b>simulator</b>: no money is charged and no store is contacted. Real purchases will use the App Store / Google Play.`}</div>
     </div>`;
 }
 game.cb.onPreviewEnd = () => {
@@ -632,11 +632,13 @@ function renderSettings() {
       <label class="set"><span>Quality</span><select data-set="quality"><option value="high" ${game.quality === 'high' ? 'selected' : ''}>High (shadows)</option><option value="low" ${game.quality === 'low' ? 'selected' : ''}>Battery saver</option></select></label>
       <div class="kv"><span>Frame rate</span><span class="fps">${game.fps.toFixed(0)} fps</span></div>
     </div>
-    <div class="card"><h4>Purchases</h4>
+    ${COMMERCE_CONFIG.allWorldsFree ? `<div class="card"><h4>Ad Room</h4>
+      <button class="btn danger" style="width:100%" data-act="resetSim">Reset Ad Room data</button>
+    </div>` : `<div class="card"><h4>Purchases</h4>
       <button class="btn" style="width:100%" data-act="restore">Restore purchases</button>
       <div class="note">Development build: purchases are simulated locally (${entitlements.provider.kind}).</div>
       <button class="btn danger" style="width:100%;margin-top:10px" data-act="resetSim">Reset simulated purchases &amp; Ad Room data</button>
-    </div>
+    </div>`}
     <div class="note">Gutterball ${__APP_VERSION__} · <a href="https://github.com/whitewolfcreativeworks-coder/gutterball-game" style="color:inherit">source</a></div>`;
 }
 let calibRaf = 0;
@@ -751,7 +753,7 @@ ui.addEventListener('click', async (e) => {
       break;
     }
     case 'ghostToggle': game.ghostOn = !game.ghostOn; break;
-    case 'ball': { if (id === 'steel' || id === 'rubber' || id === 'wood') { game.setBall(id); renderMenu(); } break; }
+    case 'ball': { if (id === 'steel' || id === 'rubber' || id === 'wood' || id === 'glass') { game.setBall(id); renderMenu(); } break; }
     case 'saveRun': {
       const r = game.lastRun;
       if (r) { const rank = ghostStore.save(r); toast(rank ? `Saved — #${rank} of your best runs` : 'Couldn’t save (storage full?)'); }

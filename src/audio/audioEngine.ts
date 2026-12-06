@@ -129,12 +129,13 @@ export class AudioEngine {
    * hollow and dry and knocks with a woody tock. Each knock is as crisp as the
    * physics says it was (how long the knock lasted).
    */
-  private ballKind: 'steel' | 'rubber' | 'wood' = 'steel';
-  setBall(id: string) { this.ballKind = id === 'rubber' || id === 'wood' ? id : 'steel'; }
+  private ballKind: 'steel' | 'rubber' | 'wood' | 'glass' = 'steel';
+  setBall(id: string) { this.ballKind = id === 'rubber' || id === 'wood' || id === 'glass' ? id : 'steel'; }
   private static BALL_VOICE = {
     steel: { roll: 1, tone: 1, rumble: 1, squeak: 0 },
     rubber: { roll: 0.62, tone: 0.32, rumble: 0.8, squeak: 1 },
     wood: { roll: 0.88, tone: 0.58, rumble: 1.18, squeak: 0 },
+    glass: { roll: 0.92, tone: 1.15, rumble: 0.8, squeak: 0 }, // (v26.2) lighter than steel, a brighter hiss
   };
 
   /** Configure continuous layers for a material/world. */
@@ -478,7 +479,7 @@ export class AudioEngine {
   }
 
   /**
-   * (v19) A rubber or wooden ball's knock. Rubber: a soft, low thump that
+   * (v19) A rubber, wooden or (v26.2) glass ball's knock. Rubber: a soft, low thump that
    * drops in pitch as the ball squashes and springs back (its knock lasts ~20
    * ms), a little of the track ringing under it. Wood: a dry, hollow tock (a
    * short knock, ~1 ms): a woody click and the ball's own two hollow modes,
@@ -500,7 +501,15 @@ export class AudioEngine {
       n.connect(nf).connect(ng).connect(out); n.start(t, Math.random() * 2, dur + 0.02); longest = Math.max(longest, dur);
     };
     const jitter = () => 0.93 + Math.random() * 0.14;
-    if (this.ballKind === 'rubber') {
+    if (this.ballKind === 'glass') {
+      // (v26.2) a marble's clink: a glassy tick, then the ball itself ringing high and clean
+      // (a glass sphere's own modes, a little out of tune with each other), the track under it
+      hiss((2600 + 1400 * sharp) * jitter(), 3, 0.012, 0.7);
+      tone(2350 * jitter(), 2330, 0.16 + 0.1 * intensity, 0.3);
+      tone(3720 * jitter(), 3700, 0.11 + 0.06 * intensity, 0.18);
+      tone(5480 * jitter(), 5460, 0.06 + 0.03 * intensity, 0.08);
+      for (const [f, d] of a.impactModes) tone(f * jitter(), f * 0.99, d * 0.5, 0.14);
+    } else if (this.ballKind === 'rubber') {
       const dur = 0.07 + 0.06 * (1 - sharp);
       tone(150 * jitter() * (0.8 + 0.4 * intensity), 52, dur + 0.05, 0.75);           // the squash-and-spring thump
       hiss(320 + 500 * sharp, 0.7, dur * 0.6, 0.35);                                   // the rubbery slap

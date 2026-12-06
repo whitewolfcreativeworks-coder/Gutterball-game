@@ -73,7 +73,10 @@ export class BallView {
   /** 0 = bright steel, 1 = dark chrome (the walls pair their contrast with this). */
   get darkness() { return this.darkMix; }
 
-  constructor(radius: number) {
+  /** (v26.2) 'high': the glass ball is real glass (the world refracted through it); 'low': a cheaper see-through look. */
+  private quality: 'low' | 'high';
+  constructor(radius: number, quality: 'low' | 'high' = 'high') {
+    this.quality = quality;
     const geo = new SphereGeometry(radius, 64, 48);
     const maps = ballMaps('steel');
     const mat = new MeshPhysicalMaterial({
@@ -149,7 +152,7 @@ export class BallView {
     this.radius = radius;
   }
 
-  /** What the ball is made of (v19): steel, rubber or wood. A metal tint skin only dresses steel; the roly-poly fits any ball. */
+  /** What the ball is made of (v19): steel, glass, rubber or wood. A metal tint skin only dresses steel; the roly-poly fits any ball. */
   private kind: BallId = 'steel';
   private skin = 'steel';
   setKind(kind: BallId) { this.kind = kind; this.applyLook(); }
@@ -160,7 +163,16 @@ export class BallView {
     const maps = ballMaps(look);
     const m = this.ball.material as MeshPhysicalMaterial;
     m.map = maps.map; m.roughnessMap = maps.roughnessMap;
+    const glass = look === 'glass';
+    // (v26.2) real glass: the world behind refracted through it, a touch of green in its depth,
+    // a glassy clearcoat; at low quality just see-through (no extra pass to draw)
+    m.transmission = glass && this.quality === 'high' ? 1 : 0;
+    m.transparent = glass && this.quality !== 'high'; m.opacity = glass && this.quality !== 'high' ? 0.55 : 1;
+    m.thickness = glass ? this.radius * 2 : 0; m.ior = glass ? 1.5 : 1.5;
+    m.attenuationColor.set(glass ? 0x9fe0cc : 0xffffff); m.attenuationDistance = glass ? 4 : Infinity;
+    this.outline.visible = !glass; // (seen through the glass it would turn the whole ball black)
     if (look === 'rolypoly') { m.metalness = 0.15; m.clearcoat = 0.9; m.roughness = 1; }
+    else if (glass) { m.metalness = 0; m.roughness = 1; m.clearcoat = 1; m.clearcoatRoughness = 0.02; m.specularIntensity = 1; }
     else if (this.kind === 'rubber') { m.metalness = 0; m.roughness = 1; m.clearcoat = 0.12; m.clearcoatRoughness = 0.5; }
     else if (this.kind === 'wood') { m.metalness = 0; m.roughness = 1; m.clearcoat = 0.45; m.clearcoatRoughness = 0.18; } // varnished
     else { m.metalness = 1; m.roughness = 1; m.clearcoat = 0.6; m.clearcoatRoughness = 0.05; }
@@ -204,7 +216,7 @@ export class BallView {
       this.darkMix += (want - this.darkMix) * Math.min(1, dt * 4);
       const m = this.ball.material as MeshPhysicalMaterial;
       m.color.setRGB(1, 1, 1).lerp(DARK_CHROME, this.darkMix);
-      m.envMapIntensity = this.kind === 'steel' ? 1.25 - 0.75 * this.darkMix : this.kind === 'wood' ? 0.4 : 0.45;
+      m.envMapIntensity = this.kind === 'steel' ? 1.25 - 0.75 * this.darkMix : this.kind === 'wood' ? 0.4 : this.kind === 'glass' ? 1.1 : 0.45;
     }
     this.ball.position.copy(b.p);
     this.ball.quaternion.copy(b.q);

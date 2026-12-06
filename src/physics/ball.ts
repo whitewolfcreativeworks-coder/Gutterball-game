@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import type { RollingState, SensoryEvent, SensoryState } from '../core/events';
-import { BALLS, buoyancyFor, knockVsSteel, knockSharpness, type BallKind } from './balls';
+import { BALLS, WEIGHT, buoyancyFor, knockVsSteel, knockSharpness, type BallKind } from './balls';
 import { PIT, Track, TrackProjector, splitFill, type Junction } from '../track/track';
 import { tubeTop } from '../track/profile';
 import { halfWidth } from '../track/profile';
@@ -537,10 +537,11 @@ export class BallPhysics {
       for (let d = -30; d <= 30 && !nearGap; d += 6) if (this.track.isGap(pr.s + d)) nearGap = true;
       if (!skip && !nearGap && pr.U.y > 0.25) {
         // a pop off a bump comes straight back down; your own jump eases in and
-        // stays light, so a long jump still carries to the far side
+        // stays light, so a long jump still carries to the far side ((v26.2) and the 15% more
+        // weight leaves your own jumps as they were: a double jump still clears a sinkhole)
         const ramp = this.ownFlight ? tu.jumpWeight * Math.min(1, (this.sinceContact - tu.coyoteTime) / 0.18) : 1;
         // heavier still the higher it gets above the floor: it never hangs up there
-        const k = tu.airWeight * this.kind.heft * (0.45 + Math.max(0, Math.min(1, (sp - 18) / 45))) * (1 + 0.35 * Math.max(0, Math.min(4, pr.y - 1.5)));
+        const k = tu.airWeight * this.kind.heft * (this.ownFlight ? 1 : WEIGHT.all) * (0.45 + Math.max(0, Math.min(1, (sp - 18) / 45))) * (1 + 0.35 * Math.max(0, Math.min(4, pr.y - 1.5)));
         // toward the floor of the gutter below (on a banked track that's not quite straight down)
         acc.addScaledVector(piped ? this.n : pr.U, -tu.gravity * k * ramp);
       }
@@ -564,8 +565,8 @@ export class BallPhysics {
           const fast = Math.max(0, Math.min(1, (sp - 15) / 35));
           let k = 0;
           // (only at speed, where it skips: a slow roll keeps its natural pace)
-          if (this.sinceContact < 0.03) k = tu.groundWeight * this.kind.heft * fast;
-          else if (this.sdfAndNormal(sA8) - r < tu.hugReach) k = tu.hugWeight * this.kind.heft * (0.3 + 0.7 * fast);
+          if (this.sinceContact < 0.03) k = tu.groundWeight * this.kind.heft * WEIGHT.all * fast;
+          else if (this.sdfAndNormal(sA8) - r < tu.hugReach) k = tu.hugWeight * this.kind.heft * WEIGHT.all * (0.3 + 0.7 * fast);
           acc.addScaledVector(this.n, -tu.gravity * k * nU);
         }
       }

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { AdAccountingServer, Creative } from '../src/commerce/adAccounting';
 import { COMMERCE_CONFIG } from '../src/commerce/config';
 import { DevEntitlementSimulator, EntitlementService, memoryStore } from '../src/commerce/entitlements';
-import { CATALOG } from '../src/commerce/catalog';
+import { CATALOG, freeToPlay, formatPrice } from '../src/commerce/catalog';
 
 const AD: Creative = { adId: 'a1', campaignId: 'c1', advertiser: 'Test', title: 'Test', durationMs: 25000, rateMicrosPerSecond: 2000, sample: true };
 const AD2: Creative = { ...AD, adId: 'a2', campaignId: 'c2', durationMs: 12000 };
@@ -240,3 +240,13 @@ describe('Entitlements', () => {
     }
   });
 });
+
+describe('for now, every world is free (v26.2)', () => {
+  it('nothing to buy: every world plays without a purchase, and shows as free', () => {
+    expect(COMMERCE_CONFIG.allWorldsFree).toBe(true);
+    for (const c of CATALOG) { expect(freeToPlay(c), c.id).toBe(true); expect(formatPrice(c)).toBe('FREE'); }
+    // (the purchase path is still there, switched off: the paid worlds keep their store products)
+    expect(CATALOG.filter((c) => !c.free).every((c) => !!c.productId)).toBe(true);
+  });
+});
+

@@ -60,7 +60,10 @@ export const CATALOG: CourseEntry[] = MATERIAL_ORDER.map((id) => {
 
 export function courseById(id: string) { return CATALOG.find((c) => c.id === id)!; }
 
+/** (v26.2) Can this world be played without buying it? Wood always; every world while they're all free. */
+export function freeToPlay(c: CourseEntry) { return c.free || COMMERCE_CONFIG.allWorldsFree; }
+
 export function formatPrice(c: CourseEntry) {
-  if (c.free) return 'FREE';
+  if (freeToPlay(c)) return 'FREE';
   return `$${(c.displayPriceUsd ?? COMMERCE_CONFIG.coursePriceUsd).toFixed(2)}`;
 }

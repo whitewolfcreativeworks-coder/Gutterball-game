@@ -97,10 +97,10 @@ export class Game {
   private finaleReported = false;
   cosmetics: Cosmetics = { skin: 'steel', beam: 'cyan', trail: false };
   /**
-   * (v19) What the ball is made of: steel, rubber or wood (physics/balls.ts).
+   * (v19) What the ball is made of: steel, glass, rubber or wood (physics/balls.ts).
    * Remembered on this device; takes effect from the next course loaded.
    */
-  ballId: BallId = (() => { try { const v = localStorage.getItem('gb.ball'); return v === 'rubber' || v === 'wood' ? v : 'steel'; } catch { return 'steel'; } })();
+  ballId: BallId = (() => { try { const v = localStorage.getItem('gb.ball'); return v === 'rubber' || v === 'wood' || v === 'glass' ? v : 'steel'; } catch { return 'steel'; } })();
   setBall(id: BallId) {
     this.ballId = id;
     try { localStorage.setItem('gb.ball', id); } catch { /* private mode */ }
@@ -225,7 +225,7 @@ export class Game {
         this.startFinale();
       }
     };
-    this.ballView = new BallView(this.run.ball.tune.radius);
+    this.ballView = new BallView(this.run.ball.tune.radius, this.quality);
     this.ballView.setKind(this.ballId);
     {
       // how bright this world's gutter reads: the surface tint (and fog for see-through worlds)

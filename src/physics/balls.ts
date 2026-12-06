@@ -39,7 +39,18 @@
  *            lands with a thud; rubber keeps its spring)
  */
 
-export type BallId = 'steel' | 'rubber' | 'wood';
+export type BallId = 'steel' | 'rubber' | 'wood' | 'glass';
+
+/**
+ * (v26.2) WEIGHT. Founder (2026-12-06): "whatever the relative weight is for each ball, add 15%
+ * more weight to all of them ... the wood ball flies in the air too much ... It can go in the
+ * air, but it shouldn't just keep flying in the air. The gravity should pull it down." Every
+ * ball's heft (the game's weight on top of plain gravity: the pull back down once it's off the
+ * surface, the press into the floor at speed, the hug over a crest) is this much more, the
+ * balls keeping their weights relative to each other. Steering (the cross-gutter weight) is
+ * left as it was, so the controls feel the same.
+ */
+export const WEIGHT = { all: 1.15 };
 
 export interface BallKind {
   id: BallId;
@@ -81,9 +92,18 @@ export const BALLS: Record<BallId, BallKind> = {
     density: 700, E: 12, damping: 0.572, // a wooden ball keeps ~60%
     grip: 1.12, rollDrag: 1.3, air: airFor(700), sink: sinkFor(700), heft: 0.65, landBounce: 0.3, rollBounce: 0.35,
   },
+  // (v26.2) Glass: a big marble. Soda-lime glass is a third of steel's density and a third of
+  // its stiffness, hard and springy (a glass marble on a hard floor keeps ~90% of its bounce),
+  // and smoother than steel, so it grips a little less. Its heft sits where its density puts it
+  // among the others (by the logarithm of density: between rubber and steel).
+  glass: {
+    id: 'glass', name: 'Glass', blurb: 'A big marble: quick, slick, a bright clink. Rings on stone, metal and glass; sinks in water.',
+    density: 2500, E: 70, damping: 0.108, // a glass ball keeps ~90%
+    grip: 0.92, rollDrag: 1, air: airFor(2500), sink: sinkFor(2500), heft: 0.88, landBounce: 0.3, rollBounce: 0.35,
+  },
 };
 
-export const BALL_ORDER: BallId[] = ['steel', 'rubber', 'wood'];
+export const BALL_ORDER: BallId[] = ['steel', 'glass', 'rubber', 'wood'];
 
 export function ballKind(id: string | undefined | null): BallKind {
   return (id && (BALLS as Record<string, BallKind>)[id]) || BALLS.steel;

@@ -163,3 +163,16 @@ The ball never sank in the physics: it always rolled on the surface it was given
 
 `tests/casting.test.ts` rides Wood on AUTO through both loops, and Rubber down the Sag and back up into the Bounce Tunnels. Both must stay under 0.3 m.
 
+## Heavier balls, a glass ball, every world free (v26.2)
+
+Founder (2026-12-06): "Whatever the relative weight is for each ball, add 15% more weight to all of them. The balls need a little bit more weight for the track, and also I want to add one more ball, a glass ball ... the wood ball flies in the air too much ... It can go in the air, but it shouldn't just keep flying." Then: "make sure the jump still works at these new weight ratios, so that we can jump obstacles." And: "take out the paying 99 cents for the additional courses. This is going on a free platform ... I don't wanna deter anybody."
+
+- **15% more weight, every ball** (`WEIGHT.all` in `src/physics/balls.ts`). The ball's weight in the game is its heft, the pull on top of plain gravity: the pull back down once it's off the surface, the press into the floor at speed, the hug over a crest. Each ball's heft is now 15% more, and the balls keep their weights relative to each other (steel 1.15, glass 1.01, rubber 0.92, wood 0.75).
+  - Two things are left as they were. The cross-gutter weight that tilt steering leans on is unchanged, so the controls feel the same. Your own jumps are unchanged too, so a single jump still lifts the ball's underside about 3 m at 20 m/s (an obstacle block is 1.7 m). A double jump still clears a sinkhole: with the extra weight on jumps too, Wood's Badger Sett could no longer be jumped.
+  - `tools/weight-lab.test.ts` measures it: on AUTO over five worlds, the wood ball spent 6.7% of the run off the surface when it hadn't jumped, and now 5.4%; glass went from 4.9% to 4.4%. Steel and rubber barely change, because they already came straight back down. The longest flights left (about 1.2 s) are the designed gap jumps, which keep the flight they were built for.
+- **A glass ball: a big cat's-eye marble.** Clear glass with three twisting coloured vanes (orange, blue, gold) so you see it spin. On high quality it's real glass, the world refracted through it with a breath of green in its depth; on battery saver it's simply see-through.
+  - Its physics come from what glass is: a third of steel's density and a third of its stiffness, and a marble's bounce (about 90% off a hard floor). It's smoother than steel, so it grips a little less (0.92). Its heft is 0.88 before the 15%, between rubber and steel, where its density puts it.
+  - Its knock is a glassy clink (a tick, then the ball ringing high and clean). Its roll is a brighter hiss, and its buzz is a crisp one.
+  - The ball picker is now four across: Steel, Glass, Rubber, Wood. On AUTO it finishes every world, like the others (tests/balls.test.ts).
+- **Every world free, for now** (`COMMERCE_CONFIG.allWorldsFree`). Every world shows FREE and plays at a tap; the menu reads "Every world is free"; the Purchases card in settings is gone (the Ad Room's reset stays). The purchase path (store products, entitlements, the simulator) is all still in place, switched off: set the flag to false to sell worlds again.
+
