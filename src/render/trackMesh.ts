@@ -113,14 +113,17 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   };
 
   const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
-  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [], fxuvs: number[] = [], fxmodes: number[] = [];
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [], fxuvs: number[] = [], fxmodes: number[] = [], fxjs: number[] = [];
+  // (v25.2) how much of the shared junction glow (fractal.ts, fxJunction): all of it where this
+  // gutter meets another, fading out over 70 m either side
+  const jAt = (s: number) => { let j = 0; for (const c of carve) { const d = s < c.s0 ? c.s0 - s : s > c.s1 ? s - c.s1 : 0; const u = Math.max(0, 1 - d / 70); j = Math.max(j, u * u * (3 - 2 * u)); } return j; };
   const shellPositions: number[] = [], shellNormals: number[] = [], shellUvs: number[] = [], shellIdx: number[] = [];
   const M = ringFor(0).length;
   // (v25) WHERE TWO GUTTERS MEET, a clean cut: a triangle of this gutter's lining that's
   // partly inside the other tube's hollow is cut along where it enters it (the crossing found
   // on each edge by halving), not dropped or kept whole. The cut edge used to be a sawtooth of
   // whole triangles, a ragged band of the other tube's colour. Founder: "big panels of colors".
-  const innerAttrs: [number[], number][] = [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4]];
+  const innerAttrs: [number[], number][] = [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4], [fxjs, 1]];
   const shellAttrs: [number[], number][] = [[shellPositions, 3], [shellNormals, 3], [shellUvs, 2]];
   const seen = new Map<number[], Map<number, boolean>>();
   const clipTri = (attrs: [number[], number][], out: number[], a: number, b: number, c: number, s: number) => {
@@ -165,6 +168,7 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
         if (r.part === 0) {
           positions.push(wx, wy, wz); normals.push(nx, ny, nz); uvs.push((r.u + 24) / TILE, s / TILE); fxuvs.push(r.u, s);
           fxmodes.push(track.fxMode[i * 3], track.fxMode[i * 3 + 1], track.fxMode[i * 3 + 2], track.tubeK[i]);
+          fxjs.push(jAt(s));
         } else if (withShell) {
           shellPositions.push(wx, wy, wz); shellNormals.push(nx, ny, nz); shellUvs.push((r.u + 24) / TILE, s / TILE);
         }
@@ -227,9 +231,9 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
       return { idx: ix.map((v) => v - lo), attrs: attrs.map(([a, w]) => [a.slice(lo * w, (hi + 1) * w), w] as [number[], number]) };
     });
   };
-  for (const pc of pieces(indices, (v) => fxuvs[v * 2 + 1], [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4]])) {
+  for (const pc of pieces(indices, (v) => fxuvs[v * 2 + 1], [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4], [fxjs, 1]])) {
     const geo = new BufferGeometry();
-    ['position', 'normal', 'uv', 'fxuv', 'fxmode'].forEach((nm, k) => geo.setAttribute(nm, new BufferAttribute(new Float32Array(pc.attrs[k][0]), pc.attrs[k][1])));
+    ['position', 'normal', 'uv', 'fxuv', 'fxmode', 'fxj'].forEach((nm, k) => geo.setAttribute(nm, new BufferAttribute(new Float32Array(pc.attrs[k][0]), pc.attrs[k][1])));
     geo.setIndex(pc.idx);
     geo.computeTangents?.();
     const surf = new Mesh(geo, surfaceMat);
@@ -249,16 +253,16 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   const centerU = 0;
   const fx: FractalUniforms = { uFxTime: { value: 0 }, uFxIntensity: { value: 0.5 }, uFxSpeed: { value: 0 }, uFxTravel: { value: 0 }, uFxBallDark: { value: 0 }, uFxPhase: { value: 0 }, uFxTwistPh: { value: 0 }, uFxNow: { value: [0, 0] } };
   const closed = ringFor(1).filter((r) => r.part === 0);
-  applyFractal(surfaceMat, theme, centerU, fx, closed[closed.length - 1].u - closed[0].u);
+  applyFractal(surfaceMat, theme, centerU, fx, closed[closed.length - 1].u - closed[0].u, worldTheme);
   g.userData.fx = fx;
   g.userData.fxStrength = theme.strength;
 
   const shellPieces = pieces(shellIdx, (v) => shellUvs[v * 2 + 1] * TILE, [[shellPositions, 3], [shellNormals, 3], [shellUvs, 2]]);
   const shellColor = new Color(vis.tint).multiplyScalar(vis.surface === 'wood' ? 0.62 : 0.8);
-  // (a colony tube's outside only shows where tubes meet: a dark glass in its own glow, not the
-  // world's planks, so a fork reads as one clean neon tube)
+  // (a colony tube's outside only shows where tubes meet: a dark glass in the coupler's glow (the
+  // world's colours, as fractal.ts fxJunction), not the world's planks)
   const shellMat = colony
-    ? new MeshStandardMaterial({ color: 0x07040d, emissive: pal[0], emissiveIntensity: 0.22, roughness: 0.55, metalness: 0.3, side: DoubleSide })
+    ? new MeshStandardMaterial({ color: 0x07040d, emissive: worldTheme.a, emissiveIntensity: 0.18, roughness: 0.55, metalness: 0.3, side: DoubleSide })
     : new MeshStandardMaterial({
       color: vis.surface === 'glass' ? 0xbfe8f0 : shellColor, map: vis.surface === 'glass' ? null : maps.map, roughness: Math.min(1, vis.roughness + 0.2), metalness: vis.metalness,
       transparent: !!vis.transparent, opacity: vis.surface === 'glass' ? 0.25 : (vis.opacity ?? 1), side: DoubleSide,

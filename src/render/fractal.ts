@@ -79,8 +79,12 @@ uniform float uFxRing; // distance all the way round the closed pipe
 uniform float uFxPsy;
 uniform float uFxBallDark;
 uniform float uFxEdge;
+uniform vec3 uFxJA;
+uniform vec3 uFxJB;
 varying vec2 vFxUv;
 varying vec4 vFxMode;
+varying float vFxJ;
+varying vec3 vFxW;
 // CONTRAST (light worlds): contour lines where the floor meets the curve and the
 // curve meets the wall, a soft shadow in the curve, and thin bands across the
 // gutter every 8 m so you feel the surface rushing by. Returns (lines, bands, shade).
@@ -107,6 +111,13 @@ float fxNoise(vec2 p) { // value noise
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   float a = fxHash2(i).x, b = fxHash2(i + vec2(1, 0)).x, c = fxHash2(i + vec2(0, 1)).x, d = fxHash2(i + vec2(1, 1)).x;
   return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+// (v25.2) 3-D value noise, for the pattern where two gutters meet (see fxJunction)
+float fxH3(vec3 c) { uint h = fxHu(uint(int(c.x) + 65536) * 1973u ^ fxHu(uint(int(c.y) + 65536) * 9277u ^ fxHu(uint(int(c.z) + 65536) * 26699u))); return float(h & 0xffffu) / 65535.0; }
+float fxNoise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(fxH3(i), fxH3(i + vec3(1, 0, 0)), f.x), mix(fxH3(i + vec3(0, 1, 0)), fxH3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(fxH3(i + vec3(0, 0, 1)), fxH3(i + vec3(1, 0, 1)), f.x), mix(fxH3(i + vec3(0, 1, 1)), fxH3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
 float fxFbm(vec2 p) { float v = 0.0, a = 0.5; for (int i = 0; i < 4; i++) { v += a * fxNoise(p); p = p * 2.03 + 7.1; a *= 0.5; } return v; }
 float fxSeg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0); return length(pa - ba * h); }
@@ -348,6 +359,30 @@ vec3 fxHue(vec3 c, float a) {
   return c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca);
 }
 
+// (v25.2) WHERE TWO GUTTERS MEET each one's own pattern (laid along its own length, in its own
+// colours) fades into this one: a slow glow laid out in the world itself, in the world's own
+// colours, the same for both. At the seam the two linings show exactly the same light, so
+// changing tube is one smooth change, not two patterns sliding past each other.
+// Founder: "the two different fractal interface, the blending of that last moment when you're
+// changing tube to tube ... it's still a little bit glitchy".
+vec3 fxJunction() {
+  float t = uFxTime;
+  vec3 q = vFxW * 0.12;
+  // the swirl: space itself turns, slowly, so the light winds round where the tubes meet
+  // (founder: "make the couplers swirl a little bit ... the swirling could be the lining up of the images")
+  q += 1.3 * vec3(sin(q.y * 0.9 + t * 0.8), sin(q.z * 0.9 - t * 0.7), sin(q.x * 0.9 + t * 0.6));
+  q += 0.7 * vec3(sin(q.z * 1.7 - t * 1.1), sin(q.x * 1.7 + t * 0.9), sin(q.y * 1.7 - t * 1.2));
+  float n = 0.6 * fxNoise3(q) + 0.3 * fxNoise3(q * 2.1 + 3.7) + 0.1 * fxNoise3(q * 4.3 - 1.9);
+  // neon: dark between, glowing bands winding along the contours, a soft glow on the crests
+  float lines = smoothstep(0.40, 0.47, abs(fract(n * 7.0 - t * 0.4) - 0.5));
+  float glow = smoothstep(0.45, 0.85, n);
+  vec3 col = fxHue(mix(uFxJB, uFxJA, glow), 0.08 * (t * 0.9 + n * 3.0));
+  float k = (0.03 + 0.55 * glow * glow + 1.1 * lines) * (0.75 + 0.5 * uFxSpeed);
+  vec3 em = col * k * uFxIntensity * 2.0;
+  float pk = max(em.r, max(em.g, em.b));
+  return em / (1.0 + pk * 0.8);
+}
+
 vec3 fxColor() {
   // metres from the floor centre (walls are far from it)
   float across = (vFxUv.x - uFxCenter);
@@ -399,7 +434,8 @@ vec3 fxColor() {
   vec3 em = (col * k + ringCol * ring * (0.4 + 0.6 * uFxSpeed) * (0.3 + 0.7 * wall) + mix(uFxA, uFxB, 0.4) * core * uFxEdge * 0.35) * uFxIntensity * 2.2;
   // soft ceiling: bright features stay saturated colour instead of blowing out to white
   float pk = max(em.r, max(em.g, em.b));
-  return em / (1.0 + pk * 0.8);
+  vec3 emT = em / (1.0 + pk * 0.8);
+  return vFxJ > 0.001 ? mix(emT, fxJunction(), vFxJ) : emT;
 }
 `;
 
@@ -407,18 +443,21 @@ vec3 fxColor() {
  * Inject the fractal layer into a Standard/Physical material. The geometry
  * must carry an `fxuv` attribute in metres (across, along).
  */
-export function applyFractal(mat: Material, theme: FractalTheme, centerAcross: number, shared: FractalUniforms, ring = 43) {
-  const a = new Color(theme.a), b = new Color(theme.b);
+export function applyFractal(mat: Material, theme: FractalTheme, centerAcross: number, shared: FractalUniforms, ring = 43, junction: { a: number; b: number } = theme) {
+  const a = new Color(theme.a), b = new Color(theme.b), ja = new Color(junction.a), jb = new Color(junction.b);
   mat.defines = { ...(mat.defines ?? {}), FX_KIND: theme.kind };
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, shared, {
       uFxA: { value: a }, uFxB: { value: b }, uFxScale: { value: theme.scale }, uFxFlow: { value: theme.flow },
       uFxC: { value: theme.c }, uFxCenter: { value: centerAcross }, uFxRing: { value: ring }, uFxPsy: { value: theme.psy }, uFxEdge: { value: theme.edge ?? 0.25 },
+      uFxJA: { value: ja }, uFxJB: { value: jb },
     });
-    sh.vertexShader = 'attribute vec2 fxuv;\nattribute vec4 fxmode;\nvarying vec2 vFxUv;\nvarying vec4 vFxMode;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\n vFxUv = fxuv; vFxMode = fxmode;');
+    sh.vertexShader = 'attribute vec2 fxuv;\nattribute vec4 fxmode;\nattribute float fxj;\nvarying vec2 vFxUv;\nvarying vec4 vFxMode;\nvarying float vFxJ;\nvarying vec3 vFxW;\n' + sh.vertexShader
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\n vFxUv = fxuv; vFxMode = fxmode; vFxJ = fxj;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vFxW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     // inside a tube the wood itself goes dark so the projection owns the walls (dome-screen look)
     sh.fragmentShader = GLSL + sh.fragmentShader
-      .replace('#include <map_fragment>', '#include <map_fragment>\n float fxLum = max(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), 1e-3); diffuseColor.rgb *= mix(1.0, min(1.0, 0.045 / fxLum), vFxMode.w);\n diffuseColor.a = mix(diffuseColor.a, 1.0, vFxMode.w); // see-through gutters become projection screens inside tubes\n vec3 fxE = fxEdges(); diffuseColor.rgb *= 1.0 - uFxEdge * (0.7 * fxE.x + 0.35 * fxE.y + 0.28 * fxE.z);')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n float fxLum = max(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), 1e-3); diffuseColor.rgb *= mix(1.0, min(1.0, 0.045 / fxLum), vFxMode.w);\n diffuseColor.a = mix(diffuseColor.a, 1.0, vFxMode.w); // see-through gutters become projection screens inside tubes\n vec3 fxE = fxEdges(); diffuseColor.rgb *= 1.0 - uFxEdge * (1.0 - vFxJ) * (0.7 * fxE.x + 0.35 * fxE.y + 0.28 * fxE.z);')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n reflectedLight.indirectSpecular *= 1.0 - 0.9 * vFxMode.w; reflectedLight.directSpecular *= 1.0 - 0.7 * vFxMode.w;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += fxColor();')
       // real-glass gutters stop being see-through inside tubes (the projection owns the walls)
