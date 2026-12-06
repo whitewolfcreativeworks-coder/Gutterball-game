@@ -97,8 +97,10 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   const carved = (ax: number, ay: number, az: number, s: number) => {
     for (const c of carve) {
       if (s < c.s0 || s > c.s1) continue;
-      c.proj.relocate(ax, ay, az);
+      // (v25: from where the last point landed, as the points come in order along the gutter;
+      // the whole-gutter search only when that misses. It ran for every point and made loading slow)
       c.proj.project(ax, ay, az);
+      if (Math.abs(c.proj.along) > 1.5) { c.proj.relocate(ax, ay, az); c.proj.project(ax, ay, az); }
       if (Math.abs(c.proj.along) > 1.5 || c.proj.s < 0.2 || c.proj.s > c.other.length - 0.2) continue;
       if (c.other.channelDepthLocal(c.proj.s, c.proj.x, c.proj.y) > 0.03) return true;
       // a tube split: the shared hollow above the rising divider (no fin hanging from the roof)
@@ -120,9 +122,12 @@ export function buildTrackGroup(track: Track, mat: MaterialProfile, groundHeight
   // whole triangles, a ragged band of the other tube's colour. Founder: "big panels of colors".
   const innerAttrs: [number[], number][] = [[positions, 3], [normals, 3], [uvs, 2], [fxuvs, 2], [fxmodes, 4]];
   const shellAttrs: [number[], number][] = [[shellPositions, 3], [shellNormals, 3], [shellUvs, 2]];
+  const seen = new Map<number[], Map<number, boolean>>();
   const clipTri = (attrs: [number[], number][], out: number[], a: number, b: number, c: number, s: number) => {
     const pos = attrs[0][0], vs = [a, b, c];
-    const inside = vs.map((v) => carved(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], s));
+    let memo = seen.get(pos); if (!memo) seen.set(pos, (memo = new Map()));
+    // (each corner once: it's shared by up to six triangles)
+    const inside = vs.map((v) => { let r = memo!.get(v); if (r === undefined) memo!.set(v, (r = carved(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2], s))); return r; });
     if (!inside[0] && !inside[1] && !inside[2]) { out.push(a, b, c); return; }
     if (inside[0] && inside[1] && inside[2]) return;
     const poly: number[] = [];

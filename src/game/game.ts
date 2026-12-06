@@ -189,7 +189,24 @@ export class Game {
     this.trackGroup = buildTrackGroup(this.track, this.material, this.world.groundHeight, false, carveFor(0), cg.all, this.quality);
     this.scene.add(this.trackGroup);
     this.trackGroup.name = `track:${this.track.layout.id}`;
-    this.branchGroups = cg.branches.map((t, k) => { const g = buildTrackGroup(t, this.material!, this.world!.groundHeight, true, carveFor(k + 1), cg.all, this.quality); g.name = `track:${t.layout.id}`; this.scene.add(g); return g; });
+    // (v25) the colony's tubes are built after the first frames, a tube at a time, the ones you
+    // can reach soonest first, so the game starts straight away (founder: "the game now loads
+    // slowly ... the screen is black for a while"). Each has its (empty) group from the start.
+    this.colonyQueue = [];
+    this.branchGroups = cg.branches.map((t, k) => {
+      let g: Group;
+      if (t.layout.guide) { g = new Group(); this.colonyQueue.push(k); }
+      else g = buildTrackGroup(t, this.material!, this.world!.groundHeight, true, carveFor(k + 1), cg.all, this.quality);
+      g.name = `track:${t.layout.id}`; this.scene.add(g); return g;
+    });
+    this.colonyQueue.sort((a, b) => cg.branches[a].layout.guide!.t0 - cg.branches[b].layout.guide!.t0);
+    this.buildColonyTube = (k: number) => {
+      const t = cg.branches[k], built = buildTrackGroup(t, this.material!, this.world!.groundHeight, true, carveFor(k + 1), cg.all, this.quality);
+      const g = this.branchGroups[k];
+      for (const c of [...built.children]) g.add(c);
+      Object.assign(g.userData, built.userData);
+      this.colonyGroupVisibility(k, !!this.underground);
+    };
     this.post.setScene(this.scene, this.camera.cam);
     this.run = new Run(this.courseGeo, this.material, {}, BALLS[this.ballId]);
     this.run.onPhase = (p) => {
@@ -550,6 +567,26 @@ export class Game {
    * above (or the camera under the land, as before).
    */
   private underground: boolean | null = null;
+  private colonyQueue: number[] = [];
+  private buildColonyTube?: (k: number) => void;
+  /** (v25) Build the colony's tubes still to come: one a frame, or all now if the ball is in the colony. */
+  private buildColony() {
+    if (!this.colonyQueue.length || !this.buildColonyTube || !this.run) return;
+    const all = !!this.run.ball.track.layout.guide || this.run.ball.track.pitsAt.some((p) => Math.abs(this.run!.ball.proj.s - p.s0) < 150);
+    do this.buildColonyTube(this.colonyQueue.shift()!); while (all && this.colonyQueue.length);
+  }
+  private colonyGroupVisibility(k: number, under: boolean) {
+    const tr = this.courseGeo!.branches[k], g = this.branchGroups[k], gd = tr.layout.guide;
+    if (!gd) { g.visible = !under; return; }
+    g.visible = true;
+    // a level's buried pieces: only from underground (its first ~300 m, under its sinkhole, always)
+    if (gd.kind === 'level') for (const c of g.children) {
+      if (!(c as Mesh).isMesh) continue;
+      const geo = (c as Mesh).geometry; if (!geo.boundingSphere) geo.computeBoundingSphere();
+      const near0 = geo.boundingSphere!.center.distanceTo(new Vector3(tr.P[0], tr.P[1], tr.P[2])) < 320;
+      c.visible = under || near0;
+    }
+  }
   private colonyVisibility() {
     const cg = this.courseGeo, w = this.world, b = this.run?.ball;
     if (!cg?.colony || !w || !b) return;
@@ -569,18 +606,7 @@ export class Game {
     w.sky.mesh.visible = !under && !this.underwater;
     if (this.underwater) this.underwater.group.visible = !under;
     if (this.trackGroup) this.trackGroup.visible = !under;
-    cg.branches.forEach((tr, k) => {
-      const g = this.branchGroups[k], gd = tr.layout.guide;
-      if (!gd) { g.visible = !under; return; }
-      g.visible = true;
-      // a level's buried pieces: only from underground (its first ~300 m, under its sinkhole, always)
-      if (gd.kind === 'level') for (const c of g.children) {
-        if (!(c as Mesh).isMesh) continue;
-        const geo = (c as Mesh).geometry; if (!geo.boundingSphere) geo.computeBoundingSphere();
-        const near0 = geo.boundingSphere!.center.distanceTo(new Vector3(tr.P[0], tr.P[1], tr.P[2])) < 320;
-        c.visible = under || near0;
-      }
-    });
+    cg.branches.forEach((_, k) => this.colonyGroupVisibility(k, under));
   }
 
   private frame = (now: number) => {
@@ -732,6 +758,7 @@ export class Game {
       if (this.lastRib >= 0 && this.mode !== 'attract' && !this.paused && !b.track.isTunnel(b.proj.s)) this.audio.whoosh(Math.min(1, b.v.length() / 30));
       this.lastRib = rib;
     }
+    this.buildColony();
     this.colonyVisibility();
     // Shadow camera follows the ball
     if (this.world) {
