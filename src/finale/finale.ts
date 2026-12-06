@@ -1,8 +1,9 @@
 import {
-  BoxGeometry, CanvasTexture, Color, CylinderGeometry, DoubleSide, Group, InstancedMesh, LatheGeometry, Matrix4, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Quaternion, Scene, SphereGeometry,
-  Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, Vector2, Vector3,
+  AdditiveBlending, BoxGeometry, CanvasTexture, CircleGeometry, Color, Curve, CylinderGeometry, DoubleSide, EdgesGeometry, Group, InstancedMesh, LatheGeometry,
+  LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, PlaneGeometry, Quaternion, Scene,
+  ShaderMaterial, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, TubeGeometry, Vector2, Vector3,
 } from 'three';
+import { swirlMaterial } from '../render/swirl';
 import type { BallPhysics } from '../physics/ball';
 import type { Track } from '../track/track';
 import type { AudioEngine } from '../audio/audioEngine';
@@ -20,6 +21,15 @@ import type { AudioEngine } from '../audio/audioEngine';
  *
  * Everything is scripted or simulated here (small 2-D physics for Plinko), in
  * a local frame at the end of the course: x right, y up, z forward (level).
+ *
+ * (v26) THE FINISH IS PART OF THE RIDE. Founder: "you have these amazing 3-D graphics ... and
+ * then at the end you have this 2-D rudimentary ending ... you get spat out into what almost
+ * feels like a different game ... Why can't we bring some of that tubular experience to the
+ * end as well". The run-out now leads into the mouth of a giant chamber, a tube lined with
+ * the coupler's swirl (render/swirl.ts); a vortex, a corkscrew tube in the same swirl with
+ * warp rings rushing past, carries the ball down into the machine; and the machines are
+ * holograms: dark glass glowing in neon, every edge a line of light, the funnel itself
+ * a swirl. Inside, everything else (the land, the sky, the course) is hidden.
  */
 export type FinaleKind = 'plinko' | 'dominoes' | 'hoop' | 'chimes' | 'funnel';
 export const FINALE_FOR_WORLD: Record<string, FinaleKind> = {
@@ -40,10 +50,14 @@ export class Finale {
   done = false;
   score = 0;
   private t = 0;
-  private phase: 'rollout' | 'flight' | 'machine' | 'celebrate' = 'rollout';
+  private phase: 'rollout' | 'vortex' | 'machine' | 'celebrate' = 'rollout';
+  /** In the chamber (past the end of the run-out): the game hides everything else. */
+  get inside() { return this.phase !== 'rollout'; }
+  private vortex!: { curve: VortexCurve; L: number; s: number; v0: number; exit: Vector3 };
+  private swirls: ShaderMaterial[] = [];
+  private fovWant = 62;
   private O = new Vector3(); private X = new Vector3(); private Y = new Vector3(0, 1, 0); private Z = new Vector3();
   private s = 0; private v = 14;
-  private flight = { from: new Vector3(), vel: new Vector3(), T: 0.9, t: 0 };
   private ballPos = new Vector3();            // local
   private ballVel = new Vector3();            // local
   private camPos = new Vector3(); private camLook = new Vector3();
@@ -63,13 +77,55 @@ export class Finale {
     this.X.crossVectors(this.Y, this.Z).normalize(); // right-handed (x, y, z) so objects rotate rather than mirror
     this.O.copy(P);
     this.s = ball.mainProj.s;
-    this.v = Math.max(16, Math.min(26, ball.v.length()));
+    // ((v26) at the speed you crossed the line, near enough: the run-out was a slow 9 s roll)
+    this.v = Math.max(24, Math.min(40, ball.v.length()));
     this.confetti = new Confetti(this.group);
     this.confettiMesh = this.confetti.mesh;
     this.group.name = 'finale';
     scene.add(this.group);
     this.build();
+    this.buildChamber();
+    this.buildVortex();
     this.clearGround();
+  }
+
+  /** The chamber: a giant tube round the machine, lined with the swirl, its far end closed. */
+  private buildChamber() {
+    const R = 46, z0 = -36, z1 = 88, cy = -14;
+    const wall = swirlMaterial(this.colors.a, this.colors.b, { rings: 7, dim: 0.35, scale: 0.08 });
+    this.swirls.push(wall);
+    const cyl = new Mesh(new CylinderGeometry(R, R, z1 - z0, 72, 1, true), wall);
+    cyl.rotation.x = Math.PI / 2;
+    const g = new Group(); g.add(cyl);
+    this.place(g, 0, cy, (z0 + z1) / 2, false);
+    const cap = new Mesh(new CircleGeometry(R, 72), wall);
+    cap.rotation.y = Math.PI;
+    const gc = new Group(); gc.add(cap);
+    this.place(gc, 0, cy, z1, false);
+  }
+
+  /** Where the vortex hands the ball to the machine, and which way it's going. */
+  private exitDir(): Vector3 {
+    switch (this.kind) {
+      case 'plinko': return new Vector3(0, -1, 0.05).normalize();
+      case 'dominoes': return new Vector3(0, 0, 1);
+      case 'hoop': return new Vector3(0, -0.6, 0.8).normalize();
+      case 'chimes': return new Vector3(0, -0.7, 0.7).normalize();
+      default: return new Vector3(-1, -0.15, 0).normalize();
+    }
+  }
+
+  /** The vortex: from the end of the run-out, corkscrewing down into the machine's entry. */
+  private buildVortex() {
+    const e = this.st.entry as Vector3, exit = this.exitDir();
+    const curve = new VortexCurve(new Vector3(0, this.r - Finale.MY, -Finale.MZ), new Vector3(0, 0, 1), e.clone(), exit, 2.2, 8);
+    const L = curve.getLength();
+    const mat = swirlMaterial(this.colors.a, this.colors.b, { rings: Math.max(8, Math.round(L / 6)), fade: [0.78, 0.97], scale: 0.16, dim: 0.6 });
+    this.swirls.push(mat);
+    const tube = new Mesh(new TubeGeometry(curve, Math.max(120, Math.round(L * 3)), 3.6, 28, false), mat);
+    const g = new Group(); g.add(tube);
+    this.place(g, 0, 0, 0, false);
+    this.vortex = { curve, L, s: 0, v0: this.v, exit };
   }
 
   /**
@@ -78,7 +134,7 @@ export class Finale {
    */
   private clearGround() {
     const centre = this.W(0, 0, 32);
-    const floorY = this.O.y - 75, R0 = 55, R1 = 110;
+    const floorY = this.O.y - 110, R0 = 60, R1 = 120;
     const m4 = new Matrix4(), pos = new Vector3(), q = new Quaternion(), sc = new Vector3();
     this.scene.traverse((o) => {
       const mesh = o as Mesh;
@@ -109,38 +165,55 @@ export class Finale {
 
   // ----------------------------------------------------------------- helpers
   /** local -> world */
+  // ((v26) the machine sits 30 m further on and 20 m lower than it did, so the vortex has room to wind down to it)
+  private static readonly MY = -20; private static readonly MZ = 30;
   W(x: number, y: number, z: number, out = new Vector3()) {
-    return out.copy(this.O).addScaledVector(this.X, x).addScaledVector(this.Y, y).addScaledVector(this.Z, z);
+    return out.copy(this.O).addScaledVector(this.X, x).addScaledVector(this.Y, y + Finale.MY).addScaledVector(this.Z, z + Finale.MZ);
   }
-  private place(o: Object3D, x: number, y: number, z: number) {
+  private place(o: Object3D, x: number, y: number, z: number, edges = true) {
     this.W(x, y, z, o.position);
     const m = new Matrix4().makeBasis(this.X, this.Y, this.Z);
     o.quaternion.setFromRotationMatrix(m);
     this.group.add(o);
+    // (v26) every edge a line of light: the hologram look
+    if (edges) {
+      const meshes: Mesh[] = [];
+      o.traverse((c) => { const mm = c as Mesh; if (mm.isMesh && mm.userData.holo) meshes.push(mm); });
+      for (const mm of meshes) {
+        const line = new LineSegments(new EdgesGeometry(mm.geometry, 28), new LineBasicMaterial({ color: mm.userData.holo as Color, transparent: true, opacity: 0.9, toneMapped: false }));
+        mm.add(line);
+      }
+    }
     return o;
   }
+  /** (v26) Hologram: dark glass, glowing from within in its colour (its edges drawn in light by place()). */
   private mat(c: number | Color, emissive = 0) {
-    return new MeshStandardMaterial({ color: c, roughness: 0.45, metalness: 0.1, emissive: c, emissiveIntensity: emissive });
+    const col = new Color(c);
+    const m = new MeshStandardMaterial({ color: col.clone().multiplyScalar(0.12), roughness: 0.2, metalness: 0.5, emissive: col, emissiveIntensity: 0.35 + emissive, transparent: true, opacity: 0.82 });
+    m.userData.holo = col.clone().lerp(new Color(0xffffff), 0.25).multiplyScalar(1.6);
+    return m;
   }
-  private toyColor(i: number) { return new Color().setHSL((i * 0.13 + 0.02) % 1, 0.85, 0.55); }
+  /** A mesh in a hologram material, flagged so place() draws its edges. */
+  private holo(geo: ConstructorParameters<typeof Mesh>[0], c: number | Color, emissive = 0) {
+    const m = this.mat(c, emissive), mesh = new Mesh(geo, m);
+    mesh.userData.holo = m.userData.holo;
+    return mesh;
+  }
+  private toyColor(i: number) { return new Color().setHSL((i * 0.13 + 0.02) % 1, 1, 0.55); }
   private platform(x: number, y: number, z: number, w: number, d: number) {
-    const top = this.place(new Mesh(new BoxGeometry(w, 0.8, d), this.mat(0x2a2f3a)), x, y - 0.4, z);
-    // legs down to the ground
-    for (const [lx, lz] of [[-w / 2 + 1, -d / 2 + 1], [w / 2 - 1, -d / 2 + 1], [-w / 2 + 1, d / 2 - 1], [w / 2 - 1, d / 2 - 1]]) {
-      const leg = new Mesh(new CylinderGeometry(0.35, 0.35, 120, 6), this.mat(0x1a1d24));
-      this.place(leg, x + lx, y - 60.8, z + lz);
-    }
-    return top;
+    // (v26) a slab of light floating in the chamber, no legs
+    return this.place(this.holo(new BoxGeometry(w, 0.8, d), this.colors.b, 0.1), x, y - 0.4, z);
   }
   private label(text: string, color = '#ffffff', scale = 6): Object3D {
     if (typeof document === 'undefined') return new Group(); // (headless tests)
     const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
     const c = cv.getContext('2d')!;
     c.font = 'bold 84px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.lineWidth = 10; c.strokeStyle = 'rgba(0,0,0,0.85)'; c.strokeText(text, 128, 66);
-    c.fillStyle = color; c.fillText(text, 128, 66);
+    // (v26) neon: a glow in its colour round a white-hot core
+    c.shadowColor = color; c.shadowBlur = 22; c.fillStyle = color; c.fillText(text, 128, 66);
+    c.shadowBlur = 8; c.fillStyle = '#ffffff'; c.fillText(text, 128, 66);
     const tex = new CanvasTexture(cv); tex.colorSpace = SRGBColorSpace;
-    const sp = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    const sp = new Sprite(new SpriteMaterial({ map: tex, depthTest: false, transparent: true, blending: AdditiveBlending, toneMapped: false }));
     sp.scale.set(scale, scale / 2, 1);
     sp.renderOrder = 10;
     return sp;
@@ -158,16 +231,16 @@ export class Finale {
 
   private buildPlinko() {
     const zb = 30, top = -4, rows = 9, dx = 4.0, dy = 3.4;
-    const board = new Mesh(new BoxGeometry(40, rows * dy + 12, 0.6), this.mat(0x101420));
+    const board = this.holo(new BoxGeometry(40, rows * dy + 12, 0.6), this.colors.b, -0.25); (board.material as MeshStandardMaterial).opacity = 0.92;
     this.place(board, 0, top - (rows * dy) / 2 - 3, zb + 0.6);
     const pegs: Vector2[] = [];
-    const pegMat = this.mat(this.colors.a, 0.6);
     for (let i = 0; i < rows; i++) {
+      const pegMat = this.mat(this.toyColor(i + 3), 1.1); // (v26) each row its own neon
       const n = i % 2 ? 8 : 9;
       for (let j = 0; j < n; j++) {
         const x = (j - (n - 1) / 2) * dx, y = top - 2 - i * dy;
         pegs.push(new Vector2(x, y));
-        const peg = new Mesh(new CylinderGeometry(0.35, 0.35, 2.4, 10), pegMat);
+        const peg = new Mesh(new CylinderGeometry(0.35, 0.35, 2.4, 10), pegMat); peg.userData.holo = pegMat.userData.holo;
         peg.rotation.x = Math.PI / 2;
         const holder = new Group(); holder.add(peg);
         this.place(holder, x, y, zb - 0.6);
@@ -178,19 +251,19 @@ export class Finale {
     for (let j = 0; j <= 9; j++) {
       const x = (j - 4.5) * dx;
       dividers.push(x);
-      this.place(new Mesh(new BoxGeometry(0.3, 4, 2.4), this.mat(0xdfe6ef)), x, slotTop - 2, zb - 0.6);
+      this.place(this.holo(new BoxGeometry(0.3, 4, 2.4), 0xdfe6ef), x, slotTop - 2, zb - 0.6);
     }
-    this.place(new Mesh(new BoxGeometry(9 * dx + 0.4, 0.5, 2.4), this.mat(0xdfe6ef)), 0, floor - 0.25, zb - 0.6);
+    this.place(this.holo(new BoxGeometry(9 * dx + 0.4, 0.5, 2.4), 0xdfe6ef), 0, floor - 0.25, zb - 0.6);
     const slots: Mesh[] = [];
     PLINKO_VALUES.forEach((v, j) => {
-      const glow = new Mesh(new BoxGeometry(dx - 0.4, 3.8, 0.2), this.mat(this.toyColor(j), 0.15));
+      const glow = this.holo(new BoxGeometry(dx - 0.4, 3.8, 0.2), this.toyColor(j), 0.15);
       this.place(glow, (j - 4) * dx, slotTop - 2, zb + 0.2);
       slots.push(glow);
       const lb = this.label(v >= 1000 ? `${v / 1000}K` : String(v), '#ffffff', 3.2);
       this.place(lb, (j - 4) * dx, floor - 2.2, zb - 1.5);
     });
     // side rails
-    for (const sx of [-(4.5 * dx + 0.3), 4.5 * dx + 0.3]) this.place(new Mesh(new BoxGeometry(0.6, rows * dy + 8, 2.4), this.mat(0xdfe6ef)), sx, top - (rows * dy) / 2 - 2, zb - 0.6);
+    for (const sx of [-(4.5 * dx + 0.3), 4.5 * dx + 0.3]) this.place(this.holo(new BoxGeometry(0.6, rows * dy + 8, 2.4), 0xdfe6ef), sx, top - (rows * dy) / 2 - 2, zb - 0.6);
     this.st = { zb, top, dx, pegs, dividers, slotTop, floor, slots, still: 0, lastClink: 0, landed: -1 };
     this.entry(new Vector3((Math.random() - 0.5) * 3, top + 1.5, zb - 1.5));
   }
@@ -212,7 +285,7 @@ export class Finale {
       const nxt = pts[Math.min(pts.length - 1, i + 1)], prv = pts[Math.max(0, i - 1)];
       const dir = new Vector3().subVectors(nxt, prv).normalize();
       const piv = new Group();
-      const d = new Mesh(new BoxGeometry(2.2, 3.4, 0.45), this.mat(this.toyColor(i)));
+      const d = this.holo(new BoxGeometry(2.2, 3.4, 0.45), this.toyColor(i));
       d.position.set(0, 1.7, -0.22); // pivot at the front-bottom edge, so it tips forward onto the next
       piv.add(d);
       this.place(piv, p.x, p.y, p.z);
@@ -223,16 +296,16 @@ export class Finale {
     const last = pts[pts.length - 1];
     const sawPivot = new Vector3(last.x, y + 0.9, last.z + 4.5);
     const saw = new Group();
-    const plank = new Mesh(new BoxGeometry(2, 0.4, 9), this.mat(0xffcc33));
+    const plank = this.holo(new BoxGeometry(2, 0.4, 9), 0xffcc33);
     saw.add(plank);
     this.place(saw, sawPivot.x, sawPivot.y, sawPivot.z);
     saw.rotateX(0.25); // near end up (where the last domino lands), far end down under the gold ball
-    this.place(new Mesh(new CylinderGeometry(0.2, 0.9, 1.8, 3), this.mat(0x444a58)), sawPivot.x, y + 0.1, sawPivot.z);
-    const gold = new Mesh(new SphereGeometry(0.7, 20, 14), new MeshStandardMaterial({ color: 0xffd34a, metalness: 0.9, roughness: 0.2, emissive: 0x442200 }));
+    this.place(this.holo(new CylinderGeometry(0.2, 0.9, 1.8, 3), 0x444a58), sawPivot.x, y + 0.1, sawPivot.z);
+    const gold = new Mesh(new SphereGeometry(0.7, 20, 14), new MeshStandardMaterial({ color: 0xffd34a, metalness: 0.9, roughness: 0.2, emissive: 0xffaa22, emissiveIntensity: 0.6 }));
     const goldStart = new Vector3(sawPivot.x, sawPivot.y + 0.9 - 4.2 * Math.sin(0.25) + 0.0, sawPivot.z + 4.2);
     this.place(gold, goldStart.x, goldStart.y, goldStart.z);
     const bucketPos = new Vector3(sawPivot.x * 0.3, y + 2, sawPivot.z + 16);
-    const bucket = new Mesh(new CylinderGeometry(2.4, 1.8, 3.2, 20, 1, true), new MeshStandardMaterial({ color: 0x3a8cff, side: DoubleSide, roughness: 0.4 }));
+    const bucket = this.holo(new CylinderGeometry(2.4, 1.8, 3.2, 20, 1, true), 0x3a8cff, 0.2); (bucket.material as MeshStandardMaterial).side = DoubleSide;
     this.place(bucket, bucketPos.x, bucketPos.y, bucketPos.z);
     const bell = this.makeBell(1.6);
     this.place(bell, bucketPos.x, bucketPos.y + 6, bucketPos.z + 0.5);
@@ -244,7 +317,7 @@ export class Finale {
     const prof: Vector2[] = [];
     for (let i = 0; i <= 12; i++) { const u = i / 12; prof.push(new Vector2(size * (0.35 + 0.65 * Math.pow(u, 2.2)) + (i === 12 ? size * 0.12 : 0), size * 2 * (1 - u))); }
     const g = new Group();
-    const b = new Mesh(new LatheGeometry(prof, 24), new MeshStandardMaterial({ color: 0xe8b84a, metalness: 0.95, roughness: 0.25, side: DoubleSide }));
+    const b = new Mesh(new LatheGeometry(prof, 24), new MeshStandardMaterial({ color: 0xe8b84a, metalness: 0.95, roughness: 0.25, side: DoubleSide, emissive: 0xffb030, emissiveIntensity: 0.45 }));
     b.position.y = -size * 2;
     g.add(b);
     return g;
@@ -255,22 +328,22 @@ export class Finale {
     this.platform(0, y, 30, 18, 46);
     const piv = new Vector3(0, y + 1.2, 18);
     const saw = new Group();
-    saw.add(new Mesh(new BoxGeometry(2.4, 0.5, 14), this.mat(0xff5a7a)));
+    saw.add(this.holo(new BoxGeometry(2.4, 0.5, 14), 0xff5a7a));
     this.place(saw, piv.x, piv.y, piv.z);
     saw.rotateX(0.28); // near end up for the ball to land on, far end down under the gold ball
-    this.place(new Mesh(new CylinderGeometry(0.2, 1.1, 2, 3), this.mat(0x444a58)), piv.x, y + 0.2, piv.z);
-    const gold = new Mesh(new SphereGeometry(0.75, 20, 14), new MeshStandardMaterial({ color: 0xffd34a, metalness: 0.9, roughness: 0.2, emissive: 0x442200 }));
+    this.place(this.holo(new CylinderGeometry(0.2, 1.1, 2, 3), 0x444a58), piv.x, y + 0.2, piv.z);
+    const gold = new Mesh(new SphereGeometry(0.75, 20, 14), new MeshStandardMaterial({ color: 0xffd34a, metalness: 0.9, roughness: 0.2, emissive: 0xffaa22, emissiveIntensity: 0.6 }));
     const goldStart = new Vector3(0, piv.y + 0.95 - 6.3 * Math.sin(0.28), piv.z + 6.3);
     this.place(gold, goldStart.x, goldStart.y, goldStart.z);
     const basket = new Vector3(0, y + 4, 44);
     // hoop at the top of the gold ball's arc, on a pole
     const apex = new Vector3(0, y + 17, (goldStart.z + basket.z) / 2);
-    const hoop = new Mesh(new TorusGeometry(2.2, 0.18, 10, 32), this.mat(0xff7a1a, 0.4));
+    const hoop = this.holo(new TorusGeometry(2.2, 0.18, 10, 32), 0xff7a1a, 0.4);
     this.place(hoop, apex.x, apex.y, apex.z);
-    this.place(new Mesh(new CylinderGeometry(0.2, 0.2, apex.y - y, 8), this.mat(0xdfe6ef)), 3.2, (apex.y + y) / 2, apex.z);
-    const bk = new Mesh(new CylinderGeometry(2.2, 1.6, 2.6, 20, 1, true), new MeshStandardMaterial({ color: 0x48e07a, side: DoubleSide, roughness: 0.5 }));
+    this.place(this.holo(new CylinderGeometry(0.2, 0.2, apex.y - y, 8), 0xdfe6ef), 3.2, (apex.y + y) / 2, apex.z);
+    const bk = this.holo(new CylinderGeometry(2.2, 1.6, 2.6, 20, 1, true), 0x48e07a, 0.2); (bk.material as MeshStandardMaterial).side = DoubleSide;
     this.place(bk, basket.x, basket.y, basket.z);
-    this.place(new Mesh(new CylinderGeometry(0.2, 0.2, 4, 8), this.mat(0xdfe6ef)), 0, y + 2, basket.z);
+    this.place(this.holo(new CylinderGeometry(0.2, 0.2, 4, 8), 0xdfe6ef), 0, y + 2, basket.z);
     this.st = { y, piv, saw, gold, goldStart, basket, apex, hoop, landed: false, launchT: -1 };
     this.entry(new Vector3(0, piv.y + 0.95 + 6.3 * Math.sin(0.28) + this.r - 0.3, piv.z - 6.3));
   }
@@ -280,10 +353,10 @@ export class Finale {
     const bars: { m: Mesh; p: Vector3; glow: number }[] = [];
     for (let k = 0; k < n; k++) {
       const p = new Vector3((k % 2 ? 1.4 : -1.4), -3 - k * 1.7, 9 + k * 3.1);
-      const m = new Mesh(new BoxGeometry(5.2 - k * 0.15, 0.45, 2.2), this.mat(this.toyColor(k), 0.25));
+      const m = this.holo(new BoxGeometry(5.2 - k * 0.15, 0.45, 2.2), this.toyColor(k), 0.25);
       this.place(m, p.x, p.y, p.z);
       // little posts
-      for (const sx of [-1, 1]) this.place(new Mesh(new CylinderGeometry(0.12, 0.12, 1.2, 6), this.mat(0xdfe6ef)), p.x + sx * (2.2 - k * 0.07), p.y - 0.8, p.z);
+      for (const sx of [-1, 1]) this.place(this.holo(new CylinderGeometry(0.12, 0.12, 1.2, 6), 0xdfe6ef), p.x + sx * (2.2 - k * 0.07), p.y - 0.8, p.z);
       bars.push({ m, p, glow: 0 });
     }
     const last = bars[n - 1].p;
@@ -299,9 +372,10 @@ export class Finale {
     const c = new Vector3(0, -12, 32), R = 16, rh = 2.2, depth = 9;
     const prof: Vector2[] = [];
     for (let i = 0; i <= 24; i++) { const u = i / 24; const r = rh + (R - rh) * u; prof.push(new Vector2(r, -depth * Math.pow(1 - u, 1.8))); }
-    const funnel = new Mesh(new LatheGeometry(prof, 64), new MeshStandardMaterial({ color: this.colors.a, roughness: 0.25, metalness: 0.6, side: DoubleSide, emissive: this.colors.b, emissiveIntensity: 0.15 }));
+    const fm = swirlMaterial(this.colors.a, this.colors.b, { rings: 6, scale: 0.22 }); this.swirls.push(fm);
+    const funnel = new Mesh(new LatheGeometry(prof, 64), fm);
     this.place(funnel, c.x, c.y, c.z);
-    const rim = new Mesh(new TorusGeometry(R, 0.4, 10, 64), this.mat(0xffd34a, 0.3));
+    const rim = this.holo(new TorusGeometry(R, 0.4, 10, 64), 0xffd34a, 0.3);
     rim.rotation.x = Math.PI / 2;
     const rh2 = new Group(); rh2.add(rim); this.place(rh2, c.x, c.y, c.z);
     this.platform(c.x, c.y - depth - 2, c.z, 10, 10);
@@ -321,26 +395,37 @@ export class Finale {
     if (this.phase === 'rollout') {
       // roll on along the run-out, slowing a little, to the end of the gutter
       this.s += this.v * dt;
-      this.v = Math.max(13, this.v - 2 * dt);
+      this.v = Math.max(20, this.v - 1.2 * dt);
       const P = new Vector3(), T = new Vector3(), U = new Vector3(), R = new Vector3();
       this.track.frameAtS(Math.min(this.s, this.track.length - 3), P, T, U, R);
       b.p.copy(P).addScaledVector(U, this.r);
       b.v.copy(T).multiplyScalar(this.v);
       if (this.s >= this.track.length - 3) {
-        this.phase = 'flight';
-        this.toLocal(b.p, this.flight.from);
-        const e = this.st.entry as Vector3;
-        const Tf = this.flight.T = this.kind === 'plinko' || this.kind === 'funnel' ? 1.1 : 0.9;
-        this.flight.vel.copy(e).sub(this.flight.from).addScaledVector(this.Y, 0.5 * G * Tf * Tf).multiplyScalar(1 / Tf);
-        this.flight.t = 0;
-        this.camFrom.copy(this.ballCamPos()); this.lookFrom.copy(b.p);
+        this.phase = 'vortex';
+        this.vortex.s = 0; this.vortex.v0 = this.v;
+        this.audio.whoosh?.(1);
       }
-    } else if (this.phase === 'flight') {
-      this.flight.t += dt;
-      const t = Math.min(this.flight.T, this.flight.t);
-      this.ballPos.copy(this.flight.from).addScaledVector(this.flight.vel, t).addScaledVector(this.Y, -0.5 * G * t * t);
-      this.ballVel.copy(this.flight.vel).addScaledVector(this.Y, -G * t);
-      if (this.flight.t >= this.flight.T) { this.phase = 'machine'; this.machineStart(); }
+    } else if (this.phase === 'vortex') {
+      // down the corkscrew: rushing faster in the middle, easing into the machine at the end
+      const vx = this.vortex, u0 = Math.min(1, vx.s / vx.L);
+      const v = vx.v0 + (13 - vx.v0) * u0 + 16 * Math.sin(Math.PI * u0);
+      vx.s = Math.min(vx.L, vx.s + v * dt);
+      const u = vx.s / vx.L;
+      vx.curve.getPointAt(u, this.ballPos);
+      // (riding the tube's floor, not its axis: but on the axis at both ends, where it meets the gutter and the machine)
+      const T = vx.curve.getTangentAt(u, new Vector3());
+      const down = new Vector3(0, -1, 0).addScaledVector(T, T.y).normalize();
+      this.ballPos.addScaledVector(down, (3.6 - this.r - 0.15) * Math.pow(Math.sin(Math.PI * u), 0.6));
+      this.ballVel.copy(T).multiplyScalar(v);
+      for (const m of this.swirls) m.uniforms.uRush.value = v * 0.12;
+      this.audio.whir?.(Math.min(1, v / 30));
+      if (vx.s >= vx.L) {
+        this.ballPos.copy(this.st.entry as Vector3);
+        this.ballVel.copy(vx.exit).multiplyScalar(12);
+        this.phase = 'machine';
+        this.camFrom.copy(this.camPos); this.lookFrom.copy(this.camLook); this.camBlend = 0;
+        this.machineStart();
+      }
     } else if (this.phase === 'machine') {
       this.machine(dt);
     } else {
@@ -358,13 +443,14 @@ export class Finale {
       if (axis.lengthSq() > 0.5) b.q.premultiply(new Quaternion().setFromAxisAngle(axis, (sp / this.r) * dt));
     }
     b.magnetActive = false; b.magnetHasTarget = false;
+    for (const m of this.swirls) m.uniforms.uTime.value = this.t;
     this.confetti.update(dt);
     this.updateCamera(dt);
   }
 
   private toLocal(w: Vector3, out: Vector3) {
     const d = new Vector3().subVectors(w, this.O);
-    return out.set(d.dot(this.X), d.dot(this.Y), d.dot(this.Z));
+    return out.set(d.dot(this.X), d.dot(this.Y) - Finale.MY, d.dot(this.Z) - Finale.MZ);
   }
   private celebrate(at: Vector3, big = true) {
     this.phase = 'celebrate';
@@ -595,8 +681,21 @@ export class Finale {
   }
   private updateCamera(dt: number) {
     const want = new Vector3(), look = new Vector3();
-    if (this.phase === 'rollout') { want.copy(this.ballCamPos()); look.copy(this.ball.p).addScaledVector(this.Z, 6); this.camBlend = 0; }
-    else {
+    if (this.phase === 'rollout') { want.copy(this.ballCamPos()); look.copy(this.ball.p).addScaledVector(this.Z, 6); this.camBlend = 0; this.fovWant = 70; }
+    else if (this.phase === 'vortex') {
+      // inside the vortex, on its axis a few metres behind the ball, looking down it past the ball
+      const vx = this.vortex;
+      vx.curve.getPointAt(Math.max(0, (vx.s - 7) / vx.L), want);
+      vx.curve.getPointAt(Math.min(1, (vx.s + 8) / vx.L), look);
+      this.W(want.x, want.y, want.z, want); this.W(look.x, look.y, look.z, look);
+      look.lerp(this.ball.p, 0.65);
+      if (this.camPos.lengthSq() === 0) { this.camPos.copy(want); this.camLook.copy(look); }
+      const k = Math.min(1, dt * 12);
+      this.camPos.lerp(want, k); this.camLook.lerp(look, k);
+      this.fovWant = 80;
+      return;
+    } else {
+      this.fovWant = 62;
       this.camBlend = Math.min(1, this.camBlend + dt / 1.4);
       const e = this.camBlend * this.camBlend * (3 - 2 * this.camBlend);
       this.machineCam(want, look);
@@ -611,7 +710,7 @@ export class Finale {
     cam.position.copy(this.camPos);
     cam.up.set(0, 1, 0);
     cam.lookAt(this.camLook);
-    if (Math.abs(cam.fov - 62) > 0.1) { cam.fov += (62 - cam.fov) * 0.1; cam.updateProjectionMatrix(); }
+    if (Math.abs(cam.fov - this.fovWant) > 0.1) { cam.fov += (this.fovWant - cam.fov) * 0.1; cam.updateProjectionMatrix(); }
   }
 
   dispose() {
@@ -625,6 +724,37 @@ export class Finale {
   }
 }
 
+/**
+ * (v26) The vortex's line, in the finale's local frame: a smooth curve from the end of the
+ * run-out (along its direction) to the machine's entry (along the way the machine wants the
+ * ball), with a corkscrew wound round it that's widest in the middle and nothing at either end.
+ */
+class VortexCurve extends Curve<Vector3> {
+  private m0: Vector3; private m1: Vector3;
+  constructor(private p0: Vector3, t0: Vector3, private p1: Vector3, t1: Vector3, private turns: number, private radius: number) {
+    super();
+    const L = p0.distanceTo(p1) * 1.2 + 25;
+    this.m0 = t0.clone().normalize().multiplyScalar(L);
+    this.m1 = t1.clone().normalize().multiplyScalar(L);
+  }
+  private base(u: number, out: Vector3) {
+    const u2 = u * u, u3 = u2 * u;
+    const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+    return out.copy(this.p0).multiplyScalar(h00).addScaledVector(this.m0, h10).addScaledVector(this.p1, h01).addScaledVector(this.m1, h11);
+  }
+  getPoint(u: number, out = new Vector3()) {
+    const a = this.base(Math.max(0, u - 1e-3), new Vector3()), b = this.base(Math.min(1, u + 1e-3), new Vector3());
+    const t = b.sub(a).normalize();
+    // a frame round the line: "right" kept level where it can be
+    const n1 = new Vector3(1, 0, 0).addScaledVector(t, -t.x);
+    if (n1.lengthSq() < 0.05) n1.set(0, 1, 0).addScaledVector(t, -t.y);
+    n1.normalize();
+    const n2 = new Vector3().crossVectors(t, n1);
+    const r = this.radius * Math.sin(Math.PI * u), ph = this.turns * Math.PI * 2 * u;
+    return this.base(u, out).addScaledVector(n1, r * Math.cos(ph)).addScaledVector(n2, r * Math.sin(ph));
+  }
+}
+
 /** Confetti and firework sparks: one instanced mesh of little tumbling cards. */
 class Confetti {
   readonly mesh: InstancedMesh;
@@ -633,7 +763,7 @@ class Confetti {
   private readonly max = 900;
   constructor(parent: Group) {
     const geo = new PlaneGeometry(0.5, 0.3);
-    this.mesh = new InstancedMesh(geo, new MeshBasicMaterial({ side: DoubleSide, toneMapped: false }), this.max);
+    this.mesh = new InstancedMesh(geo, new MeshBasicMaterial({ side: DoubleSide, toneMapped: false, blending: AdditiveBlending, depthWrite: false, transparent: true }), this.max);
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
     const c = new Color();

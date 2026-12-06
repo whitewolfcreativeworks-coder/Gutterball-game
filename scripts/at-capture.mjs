@@ -31,7 +31,9 @@ for (const spec of (process.env.SHOTS ?? '').split(',').filter(Boolean)) {
     await p.waitForFunction(() => window.__gutterball?.game?.run?.time > 0.05, { timeout: 900000, polling: 1000 });
     await p.evaluate(() => { const b = window.__gutterball.game.run.ball; b.v.addScaledVector(b.proj.R, 14).addScaledVector(b.proj.U, 9); });
   }
-  await p.waitForFunction((w) => window.__gutterball?.game?.run?.time > w, { timeout: 900000, polling: 1000 }, Number(wait ?? 0.8));
+  // FINALE_T=3: wait until the finish machine has been running that long (seconds)
+  if (process.env.FINALE_T) await p.waitForFunction((w) => (window.__gutterball?.game?.finale?.t ?? 0) > w, { timeout: 900000, polling: 500 }, Number(process.env.FINALE_T));
+  else await p.waitForFunction((w) => window.__gutterball?.game?.run?.time > w, { timeout: 900000, polling: 1000 }, Number(wait ?? 0.8));
   if (process.env.HIDEUI) await p.evaluate(() => { for (const el of document.body.querySelectorAll('body > *:not(canvas)')) if (!el.querySelector('canvas')) el.style.visibility = 'hidden'; });
   await p.screenshot({ path: `screenshots/${name}.png` });
   console.log('shot', name);

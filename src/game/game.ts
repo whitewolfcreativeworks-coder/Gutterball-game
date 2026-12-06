@@ -193,7 +193,7 @@ export class Game {
     // can reach soonest first, so the game starts straight away (founder: "the game now loads
     // slowly ... the screen is black for a while"). Each has its (empty) group from the start.
     this.colonyQueue = [];
-    this.underground = null; this.levelsWhole = null; // (a new course: set every group's visibility afresh)
+    this.underground = null; this.levelsWhole = null; this.finaleHid = false; // (a new course: set every group's visibility afresh)
     this.branchGroups = cg.branches.map((t, k) => {
       let g: Group;
       if (t.layout.guide) { g = new Group(); this.colonyQueue.push(k); }
@@ -588,9 +588,25 @@ export class Game {
       c.visible = under || near0;
     }
   }
+  private finaleHid = false;
   private colonyVisibility() {
     const cg = this.courseGeo, w = this.world, b = this.run?.ball;
-    if (!cg?.colony || !w || !b) return;
+    if (!cg || !w || !b) return;
+    // (v26) in the finish chamber only the chamber, the vortex and the machine are drawn
+    if (this.finale?.inside) {
+      if (!this.finaleHid) {
+        this.finaleHid = true;
+        for (const o of w.group.children) if (o.name === 'terrain' || o.name === 'lake' || o.name === 'scenery') o.visible = false;
+        w.sky.mesh.visible = false;
+        if (this.underwater) this.underwater.group.visible = false;
+        if (this.trackGroup) this.trackGroup.visible = false;
+        for (const g of this.branchGroups) g.visible = false;
+        this.underground = null; this.levelsWhole = null;
+      }
+      return;
+    }
+    if (this.finaleHid) { this.finaleHid = false; for (const g of this.branchGroups) g.visible = true; if (this.trackGroup) this.trackGroup.visible = true; }
+    if (!cg.colony) return;
     const cam = this.camera.cam.position;
     // (a few metres either way before it switches, so it never flickers)
     const gy = w.groundHeight(cam.x, cam.z);
