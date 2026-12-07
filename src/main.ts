@@ -172,7 +172,7 @@ hud.innerHTML = `
   <div class="hint"></div>
   <button class="skipbtn" data-act="skipFinale" style="display:none">Skip ›</button>
   <button class="autobtn" data-act="autoToggle" style="display:none" aria-pressed="false"><span class="dot"></span>AUTO</button>
-  <label class="autopace" style="display:none"><span>CHILL</span><input type="range" min="0" max="1" step="0.05" data-autopace aria-label="Auto Ball pace"><span>RIP</span><b class="pacev"></b></label>
+  <label class="autopace" style="display:none"><span>CHILL</span><input type="range" min="0" max="1" step="0.02" data-autopace aria-label="Auto Ball pace"><span>RIP</span><b class="pacev"></b></label>
   <button class="insanebtn" data-act="insaneToggle" style="display:none" aria-pressed="false">INSANE</button>
   <div class="trick"></div>
   <div class="musicdock"><button class="musicbtn" data-act="musicMenu" aria-label="Music">♪</button><div class="musicmenu"></div></div>
@@ -275,6 +275,7 @@ game.cb.onHud = (s: HudState) => {
     ab.setAttribute('aria-pressed', String(game.auto));
     const ap = $('.autopace', hud);
     ap.style.display = s.mode === 'play' && !game.replay ? 'flex' : 'none';   // set the pace first, then hit AUTO
+    if (!paceShown) { paceShown = true; ($('input', ap) as HTMLInputElement).value = String(game.autoSlider); showPace(); }
     ap.classList.toggle('idle', !game.auto);
     ap.classList.toggle('dim', game.insane);
     const ib = $('.insanebtn', hud);
@@ -796,6 +797,8 @@ ui.addEventListener('click', async (e) => {
 
 ui.addEventListener('input', (e) => {
   const t = e.target as HTMLInputElement;
+  // (v26.3) the Auto Ball slider: CHILL (creeping) .. RIP (it was never wired up before)
+  if (t.dataset.autopace !== undefined) { game.setAutoSlider(Number(t.value)); showPace(); return; }
   const k = t.dataset.set;
   if (k) {
     const v = t.type === 'checkbox' ? t.checked : t.type === 'range' ? Number(t.value) : t.value;
@@ -822,6 +825,13 @@ ui.addEventListener('input', (e) => {
     game.applyCosmetics();
   }
 });
+
+/** (v26.3) The slider's readout: creeping, the speed it holds to; then ROLL, then RIP at the far right. */
+let paceShown = false;
+function showPace() {
+  const a = Game.autoFor(game.autoSlider), v = $('.autopace .pacev', hud);
+  v.textContent = Number.isFinite(a.cruise) ? `${Math.round(a.cruise * 3.6)} KM/H` : game.autoSlider > 0.85 ? 'RIP' : 'ROLL';
+}
 
 // ---------------------------------------------------------------------------
 // View lock. Web pages can't lock screen orientation on iOS, so during a run we

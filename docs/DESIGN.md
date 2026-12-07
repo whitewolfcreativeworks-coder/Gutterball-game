@@ -93,7 +93,7 @@ That makes 18 sinkholes and 6 risers (v23 had 15; v24 added the Knothole, the St
 
 Designed gap jumps and kickers keep their flight. Rolling into any of the 15 sinkholes, the ball now goes down the plunge on the floor.
 
-**AUTO** jumps every sinkhole on every level, with a double jump over the far side. It stays on the main course at every pace, with no lost balls. If it ever finds itself down in the colony, it takes the next riser up.
+**AUTO** jumps every sinkhole on every level, with a double jump over the far side. It stays on the main course at every pace, with no lost balls. If it ever finds itself down in the colony, it takes the next riser up. (v26.3) The one exception is the creep at the CHILL end of the slider: it's chill about it, and rolls down into the colony (see DECISIONS.md, v26.3).
 
 **Checked by:**
 - `tests/courses.test.ts`, the colony:

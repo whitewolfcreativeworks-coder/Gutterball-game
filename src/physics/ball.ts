@@ -29,6 +29,11 @@ import type { MaterialProfile } from './materials';
  * is what the magnet attracts — the same fiction on every material.
  */
 
+/** (v26.3) The most AUTO's creep slows the ball (m/s²): enough to hold it on a drop, gently. */
+const HOLD_DECEL = 12;
+/** The hand's hold, if it's holding (and a number). */
+const holdOf = (input: BallInput): number => (input.hold !== undefined && Number.isFinite(input.hold) ? input.hold : Infinity);
+
 export interface BallInput {
   steer: number;        // -1..1 (right positive)
   magnet: boolean;
@@ -38,6 +43,8 @@ export interface BallInput {
   brake?: number;       // 0..1 strength of a swipe-back brake this frame (edge)
   /** A sideways swipe this frame (edge): -1..1 across the gutter (+ = right), scaled by strength. */
   nudge?: number;
+  /** (v26.3) AUTO creeping: a gentle hand on the ball holds it to no faster than this (m/s) while it rolls. */
+  hold?: number;
 }
 
 export interface BallTuning {
@@ -723,7 +730,8 @@ export class BallPhysics {
       if (tk > 0.3) {
         // WARP: tubes fire you along at up to ~260 km/h (a gentle 100 km/h current near splits)
         const capHere = this.track.warpCap[Math.max(0, Math.min(this.track.n - 1, Math.round(pr.s / this.track.ds)))] || tu.tubeFlowCap;
-        const fade = Math.max(0, Math.min(1, ((calm ? Math.min(28, capHere) : capHere) * turboK - vf) / 10));
+        // ((v26.3) creeping, the current carries you only at your own crawl)
+        const fade = Math.max(0, Math.min(1, (Math.min((calm ? Math.min(28, capHere) : capHere) * turboK, holdOf(input)) - vf) / 10));
         acc.addScaledVector(pr.T, tu.tubeFlowAccel * (turboK > 1 ? 1.6 : 1) * fade * Math.min(1, (tk - 0.3) / 0.5));
       } else if (vf > tu.gutterCruise * turboK && !this.boosting) {
         // back out in the open gutter the air brakes ease you down to cruising speed (~1 s)
@@ -736,7 +744,7 @@ export class BallPhysics {
       }
       // FLOW carries you up to its own surge speed (anywhere: open gutter or pipe)
       if (this.flowTime > 0 && this.sinceContact < 0.1) {
-        const ff = Math.max(0, Math.min(1, (this.flowTarget - vf) / 6)) * Math.min(1, this.flowTime);
+        const ff = Math.max(0, Math.min(1, (Math.min(this.flowTarget, holdOf(input)) - vf) / 6)) * Math.min(1, this.flowTime);
         acc.addScaledVector(pr.T, 9 * ff);
       }
       // (v21) a lower level's slow current: fall a level and you ride it at its pace
@@ -819,6 +827,18 @@ export class BallPhysics {
           this.v.multiplyScalar(k); this.w.multiplyScalar(k);
         }
         if (this.v.length() < 0.4) { this.brakeLeft = 0; }
+      }
+    }
+
+    // ---- (v26.3) AUTO's creep: a hand on the ball, never more than HOLD_DECEL of slowing ----
+    // (it holds back the roll along the gutter only: holding back all of it, a banked stretch's
+    // pull down across the gutter took over, and the ball crept sideways off the open edge)
+    const held = holdOf(input);
+    if (held < Infinity && grounded) {
+      const vf = this.v.dot(pr.T);
+      if (vf > held) {
+        const dec = Math.min(vf - held, HOLD_DECEL * dt);
+        this.v.addScaledVector(pr.T, -dec); this.w.multiplyScalar((vf - dec) / vf);
       }
     }
 
@@ -1391,7 +1411,8 @@ export class BallPhysics {
           if (fwd.lengthSq() > 1e-6) {
             fwd.normalize();
             const vf = this.v.dot(fwd);
-            const fade = Math.max(0, Math.min(1, (Math.min(tu.magnetBoostCap * this.turboMul(), this.lowCap()) - vf) / 8));
+            // ((v26.3) a hand on the ball (the creep's cruise control): the beam grips, but no faster than that)
+            const fade = Math.max(0, Math.min(1, (Math.min(tu.magnetBoostCap * this.turboMul(), this.lowCap(), holdOf(input)) - vf) / 8));
             acc.addScaledVector(fwd, tu.magnetBoostAccel * fade);
             // spin the ball up to match, so it keeps rolling rather than skidding
             this.w.addScaledVector(sA8.copy(nn).cross(fwd), (tu.magnetBoostAccel * fade * dt) / this.tune.radius);

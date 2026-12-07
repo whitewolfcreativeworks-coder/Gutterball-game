@@ -304,6 +304,10 @@ export interface Junction {
   overlap?: boolean;
   /** (v26.1) An overlap where the two only graze: no hollow is shared, each keeps its walls (the ball feels both). */
   solid?: boolean;
+  /** (v26.3) Where an overlap that is one hollow opens a hole in a's (or b's) floor: one pipe
+   * crossing over another, its floor in the other's hollow. Only AUTO's creep reads it (it has to
+   * be going fast enough to roll across). [first, last] s, sampled every 4 m. */
+  holesA?: [number, number]; holesB?: [number, number];
 }
 
 /** (v26.1) How far (m) one gutter's walls must stand into another's hollow for the two to become one. */
@@ -1589,12 +1593,27 @@ export class Course {
       return at;
     };
     let deep = 0, at = -1;
+    // (v26.3) is A's floor at sA in B's hollow (looked for from sB)? Then, made one hollow, A's
+    // floor has a hole there
+    const floorIn = (ka: number, sA: number, kb: number, sB: number) => {
+      const A = all[ka], B = all[kb], pr = projs[kb], a = A.profileAtFast(sA).a;
+      A.frameAtS(sA, P, T, U, R);
+      for (const x of [-0.5 * a, 0, 0.5 * a]) {
+        W.copy(P).addScaledVector(R, x).addScaledVector(U, 0.4);
+        pr.reset(sB); pr.project(W.x, W.y, W.z);
+        if (Math.abs(pr.along) > 1 || Math.abs(pr.s - sB) > 30 || B.isGap(pr.s)) continue;
+        if (ka === kb && Math.abs(pr.s - sA) < 20) continue;
+        if (B.visibleDepthLocal(pr.s, pr.x, pr.y) > 0.05) return true;
+      }
+      return false;
+    };
     // (inside a designed split or merge, that junction already joins them; just outside it, where
     // the two start to touch before the merge was planned to begin, this one does)
     const designed = (ka: number, sA: number, kb: number, sB: number) => this.junctions.some((j) =>
       (j.a === ka && j.b === kb && sA >= j.aS[0] && sA <= j.aS[1] && sB >= j.bS[0] && sB <= j.bS[1]) ||
       (j.a === kb && j.b === ka && sB >= j.aS[0] && sB <= j.aS[1] && sA >= j.bS[0] && sA <= j.bS[1]));
     const hits = new Map<number, [number, number, number][]>(); // pair (ka * 1000 + kb) -> [sA, sB, how deep]
+    const holes = new Map<number, [number, number][]>();         // pair -> [track, s] where its floor is in the other's hollow
     all.forEach((t, k) => {
       for (let i = 0; i < t.n; i += STEP) {
         if (t.gap[i]) continue;
@@ -1618,6 +1637,9 @@ export class Course {
             dp = Math.max(dp, deep);
             if (pa < 0 || designed(k, pa, k2, pb)) continue;
             const pk = k * 1000 + k2; let h = hits.get(pk); if (!h) hits.set(pk, (h = [])); h.push(k === k2 && pa > pb ? [pb, pa, dp] : [pa, pb, dp]);
+            let ho = holes.get(pk); if (!ho) holes.set(pk, (ho = []));
+            if (floorIn(k, sA, k2, sB)) ho.push([k, sA]);
+            if (floorIn(k2, sB, k, sA)) ho.push([k2, sB]);
           }
         }
       }
@@ -1659,7 +1681,14 @@ export class Course {
           // other (the colony's tubes passing close, a helix's coils): each keeps its walls, and
           // the ball rolls against the other's where it bulges in, as it looks
           const solid = compDeep < OVERLAP_MERGE;
-          if (ka !== kb || aS[1] < bS[0] - 1 || bS[1] < aS[0] - 1) this.junctions.push({ a: ka, b: kb, aS, bS, overlap: true, solid });
+          const j: Junction = { a: ka, b: kb, aS, bS, overlap: true, solid };
+          // ((v26.3) the holes this cuts in a floor, on each side)
+          if (!solid) for (const [tk, hs] of holes.get(pk) ?? []) {
+            const side = tk === ka && hs >= aS[0] && hs <= aS[1] ? 'holesA' : tk === kb && hs >= bS[0] && hs <= bS[1] ? 'holesB' : null;
+            if (!side) continue;
+            const r = j[side]; j[side] = r ? [Math.min(r[0], hs), Math.max(r[1], hs)] : [hs, hs];
+          }
+          if (ka !== kb || aS[1] < bS[0] - 1 || bS[1] < aS[0] - 1) this.junctions.push(j);
           i = q + 1;
         }
       }

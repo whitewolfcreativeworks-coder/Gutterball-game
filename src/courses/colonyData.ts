@@ -147,7 +147,7 @@ export const COLONY_DATA: Record<string, ColonySpec> = {
     "name": "The Ice Chimney",
     "from": 3,
     "at": "start",
-    "s": 2300,
+    "s": 2000,
     "side": -1
    },
    {

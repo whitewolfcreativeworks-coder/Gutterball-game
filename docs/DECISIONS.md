@@ -176,3 +176,26 @@ Founder (2026-12-06): "Whatever the relative weight is for each ball, add 15% mo
   - The ball picker is now four across: Steel, Glass, Rubber, Wood. On AUTO it finishes every world, like the others (tests/balls.test.ts).
 - **Every world free, for now** (`COMMERCE_CONFIG.allWorldsFree`). Every world shows FREE and plays at a tap; the menu reads "Every world is free"; the Purchases card in settings is gone (the Ad Room's reset stays). The purchase path (store products, entitlements, the simulator) is all still in place, switched off: set the flag to false to sell worlds again.
 
+
+## CHILL creeps: the Auto Ball slider, wired up (v26.3)
+
+Founder (2026-12-06): "chill is way too fast. Chill should be creeping along no turbos, just like a 5 mile per hour roll ... The rip is fine. It's amazing ... this game going very slow is so interesting to watch all the visuals." And: "I don't think chill mode does jump the sinkholes. It's chill about it." "Chill mode could speed up a little bit for the loop de loops ... Or you just pick a speed that still can make the loops that's as chill as possible ... if the ball ever stops, people can swipe forward."
+
+The CHILL–RIP slider had never been connected: whatever it showed, AUTO always ran at pace 0.6. That pace is what the founder has been calling RIP, so it stays exactly as it was, at the far right, and it's where the slider starts.
+
+- **The slider** (`Game.autoFor`, remembered as `gb.autoSlider`). The left 40% creeps: a cruise from 8 km/h (5 mph) at the far left, rising smoothly to about 145 km/h. The readout shows that speed. From there to the right end it's the pilot's own pace, from a hands-off roll (ROLL) to RIP (pace 0.6, as before).
+- **A hand on the ball** (`BallInput.hold`, ball.ts). The pilot holds the ball back to the cruise (or to what's needed just ahead), easing it at most 12 m/s². It holds back only the roll along the gutter: holding all of it, a banked stretch's sideways pull took over and the ball crept off an open edge. The tube's current, FLOW and the beam's push all stop at the hold.
+- **Just enough for the loops** (`ProPilot.needSpeed`). For every gutter, a pass from the end back to the start works out the least speed that still gets the ball round: over the tops of loops and inverted rolls, across gaps, round open-sky banks, up to whatever the gutter it runs into needs. Rolling resistance and the soft worlds' drag count against it; the throttle counts for it. It's nothing almost everywhere, and rises only in the last few dozen metres before a loop or a gap. The creep throttles up just for those, then the hand brings it back down.
+- **Chill about it.** Creeping, it never jumps a sinkhole: it rolls down into the colony and on through it. No pushes, no turbo, no brake swipes, no chasing the orb line (that line is laid where a fast ball rides, high round the turns); it keeps to the middle.
+- **If it stops**, it gives itself a touch of throttle. In a pipe, anything facing up counts as floor for that.
+
+**Measured** (`tools/creep-lab.test.ts`, every world at the far left): every world finishes with no falls. Median speed is 9.2 km/h (the hand lets it run a touch over 8). A run takes 14 to 48 minutes, mostly down through the colony. The loops still need their speed: the fastest moments are Sheet Metal's and Rubber's loops (about 180 km/h for a second or two), Glass's, Mud's and Polished Stone's (115 to 125). Everywhere else it never goes over 50 km/h. At a fifth of the slider (34 km/h) every world finishes too, in 4 to 12 minutes, with no falls.
+
+Three things the creep found, fixed:
+
+- **A number that wasn't one.** On an open stretch that turns upside down (Sheet Metal's Magnet Mile), the open-bank part of the pass took a square root of a negative number. That "no number" ran back up the whole gutter, and the hold would have frozen the ball. The pass now only treats real banks as banks; the pilot never hands the physics anything but a number; and the physics ignores a hold that isn't one.
+- **The beam's grip through a loop is also a throttle.** Holding on through Sheet Metal's loops, it drove the creeping ball to 330 km/h. It now stops pushing at the hand's hold; it still grips.
+- **The Ice Chimney crossed itself.** Between 204 and 212 m up it, its floor opened into its own coil below, so a ball climbing slowly dropped through and went round again, and again. A player climbing it slowly could have been caught the same way. It now leaves The Frozen Deep 300 m earlier (2000 m instead of 2300 m), where it crosses nothing, and its orb line has been re-recorded. The riser tests and the floor lab are clean on Ice (worst 0.24 m, one- and two-frame touches, where it had been 0.47 m).
+  - Where a pipe's floor does open into another one (the overlaps made one hollow, v26.1), the course now records the hole (`Junction.holesA` / `holesB`). The creep speeds up enough to roll across it. Nothing else reads it.
+
+`tests/creep.test.ts`: the slider's two ends; the need is a number on every gutter of every world; on Wood, creeping holds 6 to 12 km/h, never stops, never jumps, never falls.

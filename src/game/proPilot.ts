@@ -1,4 +1,5 @@
 import type { BallInput, BallPhysics } from '../physics/ball';
+import type { Track } from '../track/track';
 import { Vector3 } from 'three';
 
 /**
@@ -19,6 +20,9 @@ export type Trick = '' | 'PUSH' | 'TURBO' | 'PAD' | 'HOLOGRAM' | 'AIR' | 'GAP' |
 
 const PP_TMP = new Vector3();
 
+/** (v26.3) How much the creep counts on the throttle to bring it up to speed before a loop (m/s²; the beam gives up to 30). */
+const GAS_CREDIT = 12;
+
 export class ProPilot {
   private lastTargetX = 0;
   /** (v18) The tilt actually sent: eased, like a rider's hands, so the line is smooth. */
@@ -35,6 +39,15 @@ export class ProPilot {
    * instead of fought. Everything still respects the look-ahead safe speed.
    */
   pace = 0.6;
+  /**
+   * (v26.3) CREEP, the slow end of the slider: no faster than this (m/s) wherever the course
+   * lets it (Infinity: off). A hand on the ball holds it back, no pushing, no turbo, and it rolls
+   * into the sinkholes instead of jumping them. Where it needs speed (a loop, a climb, a gap), it
+   * lets the ball run, just enough, early enough: see `needSpeed`. Founder: "Chill should be
+   * creeping along no turbos, just like a 5 mile per hour roll ... Chill mode could speed up a
+   * little bit for the loop de loops".
+   */
+  cruise = Infinity;
   /** INSANE: flat out everywhere (the ball runs INSANE_TUNING); the beam and the net catch the rest. */
   insane = false;
   /** (v20) Ride the orb line (catch the orbs) wherever there is one. */
@@ -57,8 +70,109 @@ export class ProPilot {
     const c = new ProPilot();
     c.lastTargetX = this.lastTargetX; c.steerOut = this.steerOut; c.pushT = this.pushT; c.airT = this.airT; c.padK = this.padK; c.brakeT = this.brakeT;
     c.trick = this.trick; c.trickHold = this.trickHold;
-    c.lastP.copy(this.lastP); c.lastTrack = this.lastTrack; c.cautiousTo = this.cautiousTo; c.pace = this.pace; c.insane = this.insane; c.chaseOrbs = this.chaseOrbs; c.takeRisers = this.takeRisers; c.orbTune = this.orbTune; c.reference = this.reference;
+    c.lastP.copy(this.lastP); c.lastTrack = this.lastTrack; c.cautiousTo = this.cautiousTo; c.pace = this.pace; c.cruise = this.cruise; c.needs = this.needs; c.insane = this.insane; c.chaseOrbs = this.chaseOrbs; c.takeRisers = this.takeRisers; c.orbTune = this.orbTune; c.reference = this.reference;
     return c;
+  }
+
+  /**
+   * (v26.3) The least speed (m/s) the ball needs at every point of a gutter to get round
+   * everything after it: back from the end, each point needs enough to climb to the next (a
+   * rolling ball turns 5/7 of a drop into speed) and lose what the surface drags off, less what
+   * a touch of the throttle can add on the way (GAS_CREDIT: well under what the beam really
+   * gives), and still have what that point asks for itself: over the top of a loop or along a
+   * wall that leans out, enough to be held on by its turn; at a gap, enough to fly it with a
+   * jump. A chain lift asks for nothing (it hauls you). Where a gutter ends in another, it
+   * needs what that one needs there. So it's nothing almost everywhere, and rises only in the
+   * last few dozen metres before a loop or a gap: the creep speeds up just for those.
+   */
+  private needs = new Map<Track, Float32Array>();
+  needSpeed(ball: BallPhysics, tr: Track, s: number): number {
+    return this.needOf(ball, tr, 0)[tr.idx(s)];
+  }
+  private needOf(ball: BallPhysics, tr: Track, depth: number): Float32Array {
+    let need = this.needs.get(tr);
+    if (need) return need;
+    const n = tr.n, ds = tr.ds, g = 9.81, gRoll = g * 5 / 7;
+    need = new Float32Array(n);
+    // what the floor drags off at a crawl (m/s² per metre): rolling resistance, the soft stuff's drag
+    const mat = ball.material, mp = mat.mediumParams as Record<string, number> | undefined;
+    const soft = !!mp && (mp.sinkDrag !== undefined || mp.viscous !== undefined || mp.powderDrag !== undefined);
+    const crr = mat.rollingResistance * (soft ? Math.sqrt(ball.kind.sink) * (mp?.looseFactor ?? 1.6) : ball.kind.rollDrag);
+    const loss = g * crr * 1.3 + (soft ? ((mp?.sinkDrag ?? 0) * 1.6 + (mp?.viscous ?? 0) + (mp?.powderDrag ?? 0)) * ball.kind.sink * 6 : 0);
+    // where it goes on from its end: a merge into another gutter
+    let endNeed = 0;
+    if (depth < 4) {
+      const k = ball.tracks.indexOf(tr);
+      for (const j of ball.junctions) {
+        if (j.overlap || j.a === j.b) continue;
+        const into = j.b === k && j.bS[1] >= tr.length - 2 ? j.a : j.a === k && j.aS[1] >= tr.length - 2 ? j.b : -1;
+        if (into < 0) continue;
+        const o = ball.tracks[into], at = into === j.a ? j.aS[1] : j.bS[1];
+        endNeed = Math.max(endNeed, this.needOf(ball, o, depth + 1)[o.idx(at)]);
+      }
+    }
+    // a gap asks for the speed to fly it, with the jump the pilot always takes there
+    const gapAsk = new Float32Array(n), jumpUp = ball.tune.jumpSpeed;
+    for (let i = 1; i < n; i++) {
+      if (!tr.gap[i] || tr.gap[i - 1]) continue;
+      let e = i; while (e < n - 1 && tr.gap[e]) e++;
+      const a = (i - 1) * 3, b = e * 3;
+      const dh = Math.hypot(tr.P[b] - tr.P[a], tr.P[b + 2] - tr.P[a + 2]), dy = tr.P[b + 1] - tr.P[a + 1];
+      const sn = Math.max(-0.9, Math.min(0.9, tr.T[a + 1])), c = Math.sqrt(1 - sn * sn);
+      let v = 45;
+      for (let u = 4; u <= 45; u += 0.5) { const t = dh / (u * c); if ((u * sn + jumpUp) * t - 0.5 * g * t * t >= dy + 1.5) { v = u; break; } }
+      for (let q = Math.max(0, i - 24); q < i; q++) gapAsk[q] = Math.max(gapAsk[q], Math.min(45, v * 1.15 + 3));
+    }
+    // a hole in the floor where this pipe crosses over another (their hollows are one there,
+    // Course.findOverlaps): roll across it fast enough to dip no more than half a metre
+    {
+      const k = ball.tracks.indexOf(tr);
+      for (const j of ball.junctions) {
+        if (!j.overlap || j.solid) continue;
+        for (const h of [j.a === k ? j.holesA : undefined, j.b === k ? j.holesB : undefined]) {
+          if (!h) continue;
+          const L = h[1] - h[0] + 4, v = Math.min(30, L / Math.sqrt(2 * 0.5 / g) + 2);
+          for (let q = Math.max(0, tr.idx(h[0] - 2 - 12)); q <= Math.min(n - 1, tr.idx(h[1] + 2)); q++) gapAsk[q] = Math.max(gapAsk[q], v);
+        }
+      }
+    }
+    const gas = 2 * GAS_CREDIT * ds;
+    let v2 = endNeed * endNeed;
+    for (let i = n - 1; i >= 0; i--) {
+      const o = i * 3;
+      if (i < n - 1) v2 = Math.max(0, v2 + 2 * gRoll * (tr.P[o + 4] - tr.P[o + 1]) + 2 * loss * ds - (tr.gap[i] ? 0 : gas));
+      // a wall that leans out over you (a loop's top, an inverted roll): held on only by the turn
+      const uy = tr.U[o + 1];
+      if (uy < 0.25) {
+        const i0 = Math.max(0, i - 6) * 3, i1 = Math.min(n - 1, i + 6) * 3;
+        const kap = Math.hypot(tr.T[i1] - tr.T[i0], tr.T[i1 + 1] - tr.T[i0 + 1], tr.T[i1 + 2] - tr.T[i0 + 2]) / (12 * ds);
+        const ask = kap > 1e-3 ? (g * (0.25 - uy) * (tr.tubeAt(i * ds) > 0.5 ? 0.5 : 1.2)) / kap : 45 * 45;
+        v2 = Math.max(v2, Math.min(45 * 45, ask));
+      }
+      if (gapAsk[i] > 0) v2 = Math.max(v2, gapAsk[i] * gapAsk[i]);
+      // a banked stretch with an open edge: at a crawl its bank would roll you off the low side,
+      // so it asks for most of the speed it was banked for
+      // ((a bank, not an inversion: those are asked for above, and its tangent would be no number)
+      if (tr.openSky[i] && uy > 0.2 && uy < 0.97 && tr.tubeAt(i * ds) < 0.5) {
+        const i0 = Math.max(0, i - 8) * 3, i1 = Math.min(n - 1, i + 8) * 3;
+        const kap = Math.hypot(tr.T[i1] - tr.T[i0], tr.T[i1 + 2] - tr.T[i0 + 2]) / (16 * ds);
+        const tanB = Math.sqrt(1 - uy * uy) / uy, v = kap > 1e-3 ? Math.sqrt(g * tanB / kap) * 0.8 : 0;
+        v2 = Math.max(v2, Math.min(30, v) ** 2);
+      }
+      if (tr.lift[i] > 0) v2 = 1;
+      if (!(v2 >= 0 && v2 < Infinity)) v2 = 45 * 45; // (never no number: it's what the hand holds the ball to)
+      need[i] = Math.sqrt(v2);
+    }
+    this.needs.set(tr, need);
+    return need;
+  }
+
+  /** The most speed needed over the next `d` metres (and right here). */
+  private needAhead(ball: BallPhysics, tr: Track, s: number, d: number): number {
+    const need = this.needOf(ball, tr, 0);
+    let m = 0;
+    for (let q = s; q <= s + d; q += 2) m = Math.max(m, need[tr.idx(q)]);
+    return m;
   }
 
   /** The game tells it when the run reset after a fall: ride gently for the next 600 m. */
@@ -185,12 +299,14 @@ export class ProPilot {
     // ---- jumps ----
     let jump = false;
     // (a pitfall's sinkhole: always jump it, a fraction of a second before it opens)
-    for (let d = 0; d < speed * 0.3; d += 1) if (tr.pitsAt.some((p) => Math.abs(p.s0 - (s + d)) < 1.5)) { jump = true; this.say('GAP'); break; }
+    // ((v26.3) creeping, it doesn't: it's chill about it, and rolls on down into the colony)
+    const creep = Number.isFinite(this.cruise) && !this.insane;
+    if (!creep) for (let d = 0; d < speed * 0.3; d += 1) if (tr.pitsAt.some((p) => Math.abs(p.s0 - (s + d)) < 1.5)) { jump = true; this.say('GAP'); break; }
     // (v23) over a sinkhole and coming down short of the far side: flick again (the double
     // jump's float carries you across)
     // (over the hole you may already count as in the tube below: measure on the gutter above)
     const upT = tr.colonyUpper && s < tr.holeLen + 10 ? tr.colonyUpper : tr, su = upT === tr ? s : upT.sAtT(tr.tAtS(s));
-    if (!jump && !ball.contact && ball.airJumpsLeft > 0 && ball.v.dot(pr.U) < 0.5 && upT.pitsAt.some((p) => su > p.s0 - 8 && su < p.s0 + p.len - speed * 0.3)) { jump = true; this.say('GAP'); }
+    if (!jump && !creep && !ball.contact && ball.airJumpsLeft > 0 && ball.v.dot(pr.U) < 0.5 && upT.pitsAt.some((p) => su > p.s0 - 8 && su < p.s0 + p.len - speed * 0.3)) { jump = true; this.say('GAP'); }
     if (!jump) for (let d = 0; d < speed * 0.3; d += 1) if (tr.isGap(s + d)) {
       // flying fast, a short gap is just a skim: the ball drops only centimetres crossing it,
       // and a jump would only throw it high (and long) off the far side
@@ -292,7 +408,8 @@ export class ProPilot {
       // every turn and drifts gently across the straights, so: aim a moment ahead, pull
       // onto it, and match the way it's drifting (so the ball moves with the line, not after it).
       const trail = tr.orbs;
-      if (this.chaseOrbs && trail && trail.n && !tube && !gapAhead && holoX === null && blocked(0) < 0 && ball.contact) {
+      // ((v26.3) not creeping: the orb line is laid where a ball at speed rides, high round the turns)
+      if (this.chaseOrbs && !Number.isFinite(this.cruise) && trail && trail.n && !tube && !gapAhead && holoX === null && blocked(0) < 0 && ball.contact) {
         const o = this.orbTune, ahead = s + Math.max(2, speed * o.lead);
         const xT = trail.lineXAt(ahead), drift = (trail.lineXAt(ahead + 6) - trail.lineXAt(ahead - 6)) / 12;
         steer = Math.max(-1, Math.min(1, (xT - pr.x) * o.kP + (drift * speed - vLat) * o.kD));
@@ -330,6 +447,22 @@ export class ProPilot {
       if (Math.abs(this.steerOut) < 0.04 && Math.abs(steer) < 0.04) this.steerOut = 0;
       steer = this.steerOut;
     }
-    return { steer, jump, magnet: brake ? false : magnet, driveLevel: 2, push: brake ? 0 : push, brake };
+    // ---- (v26.3) CREEP: cruise control. A hand on the ball holds it back to the cruise (or to
+    // what's needed just ahead); a touch of the throttle brings it back up to it on a flat or a
+    // climb, and up to speed in the last few dozen metres before a loop or a gap ----
+    let hold: number | undefined;
+    if (creep) {
+      // (by the roll along the gutter: that's what the hand holds back, and what has to keep going)
+      const v = ball.v.dot(pr.T);
+      const target = Math.max(this.cruise, this.needAhead(ball, tr, s, 10 + Math.max(0, v)) * 1.1 + 1);
+      hold = target + 0.3;
+      // (in a pipe, whatever it's rolling on that faces up is floor: where one coil of a riser
+      // passes over another, the lower one's crown is a hump in this one's floor, and the creep
+      // has to throttle up and over it)
+      const floorish = onFloor || (tube && ball.n.dot(pr.U) > 0.6);
+      if (ball.contact && floorish && climb === 0 && v < target - 0.3 && ball.magnetEnergy > 0.1 && blocked(pr.x) < 0) { magnet = true; this.say(target > this.cruise + 2 ? 'GAS' : '', 0.4); }
+      push = 0; brake = 0;
+    }
+    return { steer, jump, magnet: brake ? false : magnet, driveLevel: 2, push: brake ? 0 : push, brake, hold: hold !== undefined && Number.isFinite(hold) ? hold : undefined };
   }
 }

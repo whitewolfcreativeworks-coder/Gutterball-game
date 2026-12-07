@@ -316,7 +316,7 @@ export class Game {
     this.endFinale();
     this.replay = null;
     this.ghostRec.reset();
-    this.autoUsed = false; this.fallsSeen = 0; this.trailPts = []; this.predPts = []; this.pro = new ProPilot(); this.pro.pace = this.autoPace; this.pro.insane = this.insane;
+    this.autoUsed = false; this.fallsSeen = 0; this.trailPts = []; this.predPts = []; this.pro = new ProPilot(); this.pro.pace = this.autoPace; this.pro.cruise = Game.autoFor(this.autoSlider).cruise; this.pro.insane = this.insane;
     // run again: race the ghost of your last finished run
     if (!keepGhost && this.lastRun) this.ghost = this.lastRun;
     this.camera.cam.fov = 80; this.camera.cam.updateProjectionMatrix();
@@ -410,12 +410,28 @@ export class Game {
   private fallsSeen = 0;
   /** What the pro is doing right now (for the HUD). */
   get autoTrick() { return this.auto ? this.pro.trick : ''; }
-  /** Auto Ball pace: 0 = chill (study the line) .. 1 = rip. */
-  autoPace = (() => { try { const v = Number(localStorage.getItem('gb.autoPace')); return Number.isFinite(v) && localStorage.getItem('gb.autoPace') !== null ? v : 0.6; } catch { return 0.6; } })();
-  setAutoPace(v: number) {
-    this.autoPace = Math.max(0, Math.min(1, v));
-    this.pro.pace = this.autoPace;
-    try { localStorage.setItem('gb.autoPace', String(this.autoPace)); } catch { /* private mode */ }
+  /**
+   * The Auto Ball slider, 0 = CHILL .. 1 = RIP. (v26.3) Its first stretch (to CREEP_END) creeps:
+   * the ball held to a cruise from 8 km/h (5 mph) at the far left up to a free roll, let go just
+   * enough for loops, climbs and gaps (ProPilot.cruise). From there on it's the pilot's pace,
+   * up to RIP at the far right: the pace every Auto Ball ran at before the slider was wired up
+   * (it had never been: the founder's "rip ... It's amazing" is that pace).
+   */
+  autoSlider = (() => { try { const r = localStorage.getItem('gb.autoSlider'), v = Number(r); return r !== null && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1; } catch { return 1; } })();
+  static readonly CREEP_END = 0.4;
+  static readonly RIP_PACE = 0.6;
+  /** The pilot's pace and cruise for a slider position. */
+  static autoFor(u: number): { pace: number; cruise: number } {
+    const e = Game.CREEP_END;
+    if (u < e) return { pace: 0, cruise: 2.24 * Math.pow(18, u / e) };
+    return { pace: Game.RIP_PACE * (u - e) / (1 - e), cruise: Infinity };
+  }
+  get autoPace() { return Game.autoFor(this.autoSlider).pace; }
+  setAutoSlider(v: number) {
+    this.autoSlider = Math.max(0, Math.min(1, v));
+    const a = Game.autoFor(this.autoSlider);
+    this.pro.pace = a.pace; this.pro.cruise = a.cruise;
+    try { localStorage.setItem('gb.autoSlider', String(this.autoSlider)); } catch { /* private mode */ }
   }
   /** INSANE: Auto Ball with the physics turned loose (never a counted run). */
   insane = false;
@@ -442,6 +458,7 @@ export class Game {
     if (!on && this.insane) { this.insane = false; }
     this.pro = new ProPilot();
     this.pro.pace = this.autoPace;
+    this.pro.cruise = Game.autoFor(this.autoSlider).cruise;
     this.pro.insane = this.insane;
     this.applyTuning();
     this.predPts = []; this.trailPts = []; this.predTimer = 0;
