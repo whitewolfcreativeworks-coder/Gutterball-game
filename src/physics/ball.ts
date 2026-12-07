@@ -31,8 +31,10 @@ import type { MaterialProfile } from './materials';
 
 /** (v26.3) The most AUTO's creep slows the ball (m/s²): enough to hold it on a drop, gently. */
 const HOLD_DECEL = 12;
-/** The hand's hold, if it's holding (and a number). */
-const holdOf = (input: BallInput): number => (input.hold !== undefined && Number.isFinite(input.hold) ? input.hold : Infinity);
+/** The hand's hold, if it's holding (and a number). A finger on the ball holds it to nothing. */
+const holdOf = (input: BallInput): number => (input.stop ? 0 : input.hold !== undefined && Number.isFinite(input.hold) ? input.hold : Infinity);
+/** (v26.5) A finger held on the ball slows it at up to this (m/s², more the faster it's going), then holds it still. */
+const STOP_DECEL = 12, STOP_DECEL_PER = 0.6, STOP_DECEL_MAX = 38;
 
 export interface BallInput {
   steer: number;        // -1..1 (right positive)
@@ -45,6 +47,8 @@ export interface BallInput {
   nudge?: number;
   /** (v26.3) AUTO creeping: a gentle hand on the ball holds it to no faster than this (m/s) while it rolls. */
   hold?: number;
+  /** (v26.5) A finger held on the ball: it comes to a stop and stays there until you let go. */
+  stop?: boolean;
 }
 
 export interface BallTuning {
@@ -219,6 +223,9 @@ export class BallPhysics {
   brakeLeft = 0;
   nudgeTimer = 0;
   sinceBrake = 99;
+  /** (v26.5) Brought to a stop by a finger on it, and not rolled on since: not stuck, just parked. */
+  parked = false;
+  private parkK = -1; private parkS = 0; private stopping = false;
   airJumpsLeft = 0;
   /** This flight was launched by the player's own jump (it keeps a long, light arc). */
   ownFlight = false;
@@ -355,7 +362,7 @@ export class BallPhysics {
     this.rollingState = 'rolling';
     this.spinPrevValid = false;
     this.steerSmooth = 0;
-    this.brakeLeft = 0; this.sinceBrake = 99;
+    this.brakeLeft = 0; this.sinceBrake = 99; this.parked = false; this.stopping = false;
     this.pushCombo = 0; this.comboTimer = 0; this.turboCharge = 0; this.turboArmed = false; this.turboTime = 0;
     this.flowTime = 0; this.floatTime = 0;
   }
@@ -645,7 +652,8 @@ export class BallPhysics {
       const ease = wallness * wallness * (3 - 2 * wallness);
       // smooth the steering input low down (slower response), crisp up high
       // (tilting the gutter needs no smoothing: the heavy ball's own inertia is the smoothing)
-      this.steerSmooth += (input.steer - this.steerSmooth) * Math.min(1, dt * (tiltG > 0 ? 14 : 5 + 20 * ease));
+      // ((v26.5) a finger on the ball holds it where it is: no steering it from under your finger)
+      this.steerSmooth += ((input.stop ? 0 : input.steer) - this.steerSmooth) * Math.min(1, dt * (tiltG > 0 ? 14 : 5 + 20 * ease));
       const steerIn = this.steerSmooth;
       const latFade = Math.max(0, Math.min(1, 1 - (Math.sign(steerIn) * vlat - latCap) / 5));
       let st = steerIn * tu.steerAccel * speedK * latFade * (0.6 + 0.4 * ease);
@@ -670,7 +678,7 @@ export class BallPhysics {
       const axis = sA1.copy(n).cross(Rt);
       this.w.addScaledVector(axis, gyro);
       // Propulsion (never braking): fades out approaching the level's cap speed
-      const lvl = Math.max(0, Math.min(2, input.driveLevel | 0));
+      const lvl = input.stop ? 0 : Math.max(0, Math.min(2, input.driveLevel | 0));
       const vf = this.v.dot(Tt);
       const fade = Math.max(0, Math.min(1, (Math.min(tu.driveCap[lvl] * this.turboMul(), this.lowCap()) - vf) / 6));
       const da = tu.driveAccel[lvl] * fade;
@@ -834,13 +842,31 @@ export class BallPhysics {
     // (it holds back the roll along the gutter only: holding back all of it, a banked stretch's
     // pull down across the gutter took over, and the ball crept sideways off the open edge)
     const held = holdOf(input);
-    if (held < Infinity && grounded) {
+    if (held < Infinity && grounded && !input.stop) {
       const vf = this.v.dot(pr.T);
       if (vf > held) {
         const dec = Math.min(vf - held, HOLD_DECEL * dt);
         this.v.addScaledVector(pr.T, -dec); this.w.multiplyScalar((vf - dec) / vf);
       }
     }
+
+    // ---- (v26.5) A finger held on the ball: it stops ----
+    // Founder: "holding your finger on the ball should bring it to a stop". Like a hand pressed on
+    // a rolling ball: firm (harder the faster it's going, so a fast ball doesn't take forever)
+    // but not a freeze. Then it holds it still, against the slope, while your finger's on it.
+    // Let go and it's the course's again: downhill, gravity rolls it on.
+    if (input.stop && grounded) {
+      const vNow = this.v.length();
+      if (!this.stopping && vNow > 1) this.emit('BRAKE', Math.min(1, 0.4 + vNow / 40), vNow);
+      this.stopping = true;
+      const dec = Math.min(vNow, Math.min(STOP_DECEL_MAX, STOP_DECEL + STOP_DECEL_PER * vNow) * dt);
+      if (vNow > 1e-6) { const k = (vNow - dec) / vNow; this.v.multiplyScalar(k); this.w.multiplyScalar(k); }
+      this.sinceBrake = 0; this.brakeLeft = 0;
+      if (this.turboTime > 0) { this.turboTime = 0; this.emit('TURBO_END', 1); }
+      if (this.v.length() < 0.4 && !this.parked) { this.parked = true; this.parkK = this.activeIndex; this.parkS = pr.s; }
+    } else if (!input.stop) this.stopping = false;
+    // (parked until it rolls on: moving again, or somewhere else)
+    if (this.parked && !input.stop && (this.v.length() > 1.5 || this.activeIndex !== this.parkK || Math.abs(pr.s - this.parkS) > 4)) this.parked = false;
 
     // ---- Sideways swipe: shove the ball across the gutter ----
     // A flick left or right knocks the ball that way: a few metres a second

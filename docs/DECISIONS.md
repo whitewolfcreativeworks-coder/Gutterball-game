@@ -210,3 +210,21 @@ Founder (2026-12-06): "the chill to rip slider is tiny, and so are the buttons. 
   - **− and + at either end**, labelled CHILL and RIP. One tap moves it a notch (a twentieth of the bar). Hold one down and it keeps going, about seven notches a second, with a light tick on phones that can vibrate.
   - The knob is 32 px on a phone and 40 px on an iPad, and the bar fills cyan to pink as you go from chill to rip. The readout, hung just under the bar's right end so the bar gets the whole width, shows the speed it's holding to (8 KM/H … 145 KM/H), then ROLL, then RIP.
 - The trick callouts (GAS, GRIP and so on) moved down below the bar.
+
+## A finger on the ball stops it (v26.5)
+
+Founder (2026-12-07): "If you swipe back on the ball, it slows it down, but if you put your finger on the ball, it doesn't stop it. That doesn't make sense ... holding your finger on the ball should bring it to a stop. And then if you want to get it going again, you have choices of tapping the screen or swiping forward on the ball or just starting auto mode." And: "when you let go [of] the ball, it can slowly roll forward with the gravity ... if gravity is on the cards for that position."
+
+- **The gesture** (input.ts). Put a finger on the ball and keep it there. It has to be on the ball, or within a fingertip of it (70 px, or a bit over twice the ball's size on screen when it's close). It has to stay put, moving no more than 14 px, for 0.17 s, so a tap or the start of a swipe isn't a hold.
+  - A thumb resting at the edge of the screen while you hold the phone doesn't count.
+  - Start swiping from a hold and it becomes a swipe from where your finger was, so you can hold, then flick forward, and you're off.
+  - On a computer, press and hold the mouse on the ball, or hold X.
+- **The stop** (ball.ts, `BallInput.stop`). It works like a hand pressed on a rolling ball. It slows the ball at 12 m/s², plus more the faster it's going, up to 38 m/s² (the swipe-back brake's rate). That's firm but not a freeze: 30 m/s stops in about 1.6 s and 60 m/s in about 2.4 s.
+  - Then it holds the ball still against the slope for as long as the finger stays. The tilt doesn't steer it, propulsion doesn't push it, and a pipe's current and the beam don't carry it.
+  - Stopping makes the brake's scrape and buzz.
+  - In the air there's nothing to press against, so it waits for the ball to land.
+- **Letting go.** The ball is the course's again: downhill, gravity rolls it on (on Wood's long 7 % straight, about 4 m/s after the first second). In a pipe, the current takes it. To get going from somewhere flat, tap, swipe forward, or switch on AUTO.
+- **AUTO** stays on under your finger: the finger wins while it's down, and AUTO picks the ball back up when you lift it.
+- **A ball you've stopped waits for you.** It isn't reset as stuck, however long you leave it (`BallPhysics.parked`), until it rolls on.
+
+`tests/finger.test.ts`: a fast ball on a downhill stops in 0.8–2.5 s, stays put for 12 s with no reset, and rolls on when let go. A ball parked on the flat waits 15 s, then a swipe forward rolls it on. A pipe's current can't carry a held ball.

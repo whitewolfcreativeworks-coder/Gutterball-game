@@ -328,7 +328,7 @@ game.cb.onPhase = (p: RunPhase) => {
 
 function controlsHint() {
   if (input.mode === 'tilt') return 'Tilt left/right to steer · tilt the top toward you to jump · tilt it away for the magnet';
-  return '← → steer · Space jump · Shift magnet · ↑/↓ propulsion (desktop testing)';
+  return '← → steer · Space jump · Shift magnet · ↑/↓ propulsion · hold X or click-hold the ball to stop (desktop testing)';
 }
 
 // ----- Pause -----
@@ -480,6 +480,7 @@ function showTiltSetup(c: CourseEntry, failed: boolean) {
         <div class="kv"><span>Magnet tractor beam</span><span>tilt the top away, hold</span></div>
         <div class="kv"><span>Launch / push faster</span><span>swipe up</span></div>
         <div class="kv"><span>Brake</span><span>swipe back down over the ball</span></div>
+        <div class="kv"><span>Stop</span><span>hold a finger on the ball</span></div>
         <div class="kv"><span>Shove left / right</span><span>swipe sideways (or diagonally)</span></div>
       </div>
       <div class="row" style="flex-direction:column">

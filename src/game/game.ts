@@ -132,11 +132,24 @@ export class Game {
     this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.camera = new ChaseCamera(innerWidth / innerHeight);
     this.post = new SpeedEffects(this.renderer, this.scene, this.camera.cam);
+    input.ballView = () => this.ballOnView();
     this.resize();
     addEventListener('resize', () => this.resize());
     this.bus.subscribe((st, ev) => this.onSensory(st, ev));
     requestAnimationFrame(this.frame);
   }
+
+  /** (v26.5) Where the ball is on the game view (px from its centre, and its radius), for a finger to hold it. */
+  private ballOnView() {
+    const run = this.run;
+    if (!run || this.mode !== 'play' || this.replay) return null;
+    const b = run.ball, cam = this.camera.cam, w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    const p = this.bvP.copy(b.p).project(cam);
+    if (p.z > 1 || p.z < -1) return null;
+    const q = this.bvQ.setFromMatrixColumn(cam.matrixWorld, 0).multiplyScalar(b.tune.radius).add(b.p).project(cam);
+    return { x: p.x * w / 2, y: -p.y * h / 2, r: Math.abs(q.x - p.x) * w / 2 };
+  }
+  private bvP = new Vector3(); private bvQ = new Vector3();
 
   setQuality(q: 'low' | 'high') {
     this.quality = q;
@@ -694,9 +707,14 @@ export class Game {
     let input: BallInput;
     if (this.mode === 'play') {
       input = this.input.sample(dt);
+      // (v26.5) a finger on the ball stops it: only once it's away, and over everything, AUTO too
+      // (AUTO stays on: lift your finger and it picks the ball back up)
+      const finger = !!input.stop && this.run.phase === 'running' && !this.intro && !this.replay;
+      input.stop = finger;
       // AUTO BALL: once the ball is away, the pro drives
       if (this.auto && this.run.phase === 'running' && !this.intro && !this.replay && !this.paused) {
         input = this.pro.decide(this.run.ball, dt);
+        if (finger) input = { ...input, stop: true, push: 0, brake: 0, magnet: false, jump: false };
         this.autoUsed = true;
       }
     }

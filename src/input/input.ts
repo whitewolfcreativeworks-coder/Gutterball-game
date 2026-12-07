@@ -13,6 +13,7 @@ import { steerFromRoll, tiltFromGravity, wrap180 } from './tilt';
  *   pitch back (top of phone toward you, a quick flick)  -> jump
  *   pitch forward (top away from you, held)               -> magnet
  *   swipe up / down       -> propulsion level up / down (first swipe up launches)
+ *   finger held on the ball -> it stops, and stays stopped until you let go (v26.5)
  *
  * Jump requires a *flick* (fast change past a threshold) so ordinary slow
  * re-gripping doesn't trigger it; magnet uses a threshold with hysteresis.
@@ -87,6 +88,7 @@ export class InputManager {
     el.addEventListener('touchcancel', (e) => this.onTouchEnd(e), { passive: false });
     el.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') this.onMouseDown(e); });
     window.addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') this.onMouseUp(e); });
+    window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') this.onMouseMove(e); });
     window.addEventListener('deviceorientation', (e) => this.onOrientation(e));
     window.addEventListener('devicemotion', (e) => this.onMotion(e));
     if (matchMedia('(pointer: coarse)').matches) this.mode = 'tilt';
@@ -242,6 +244,37 @@ export class InputManager {
   private nudgeQueued = 0;
   private pushQueued = 0;
 
+  /**
+   * (v26.5) THE FINGER ON THE BALL. Put a finger on the ball and keep it there (a moment, so a
+   * tap or the start of a swipe isn't one) and the ball comes to a stop under it, and stays
+   * stopped while it's there. Lift it and the ball's the course's again (downhill, it rolls on).
+   * Start swiping from there instead and it's a swipe, from where your finger was: hold, then
+   * flick forward, and you're off.
+   * Only on the ball (or close by): a thumb resting on the edge of the screen, holding the phone,
+   * doesn't stop anything.
+   */
+  ballView?: () => { x: number; y: number; r: number } | null;   // the ball on the game view, px from its centre
+  onBallHold?: (on: boolean) => void;
+  private holdCand = -1;     // a touch on the ball, not yet held long enough
+  private holdId = -1;       // the touch holding the ball
+  private holdMouse = false;
+  static readonly HOLD_MS = 170;
+  static readonly HOLD_SLOP = 14;   // px a finger can wander and still be holding
+  /** Is a screen point on the ball (or near enough for a fingertip)? */
+  private onBall(x: number, y: number) {
+    const b = this.ballView?.();
+    if (!b) return false;
+    const W = window.innerWidth, H = window.innerHeight;
+    const [vx, vy] = this.rot(x - W / 2, y - H / 2);
+    return Math.hypot(vx - b.x, vy - b.y) <= Math.max(70, 2.2 * b.r);
+  }
+  private setHold(on: boolean) {
+    const was = this.holdId >= 0 || this.holdMouse;
+    if (on !== was) this.onBallHold?.(on);
+  }
+  /** Is a finger (or the mouse, or X on a keyboard) holding the ball right now? */
+  get holding() { return this.holdId >= 0 || this.holdMouse || this.keys.has('x'); }
+
   // Touch: swipe up anywhere launches / pushes. A quick THUMB TAP near the left
   // or right edge does the same (so you can push without letting go of the
   // device while you steer). Taps in the middle do nothing.
@@ -249,14 +282,39 @@ export class InputManager {
   private onTouchStart(e: TouchEvent) {
     if (!this.enabled) return;
     e.preventDefault();
-    for (const t of Array.from(e.changedTouches)) this.touches.set(t.identifier, { x: t.clientX, y: t.clientY, t: performance.now() });
+    for (const t of Array.from(e.changedTouches)) {
+      this.touches.set(t.identifier, { x: t.clientX, y: t.clientY, t: performance.now() });
+      if (this.holdCand < 0 && this.holdId < 0 && this.onBall(t.clientX, t.clientY)) this.holdCand = t.identifier;
+    }
   }
-  private onTouchMove(e: TouchEvent) { e.preventDefault(); }
+  private onTouchMove(e: TouchEvent) {
+    e.preventDefault();
+    for (const t of Array.from(e.changedTouches)) {
+      const st = this.touches.get(t.identifier);
+      if (!st || Math.hypot(t.clientX - st.x, t.clientY - st.y) <= InputManager.HOLD_SLOP) continue;
+      if (t.identifier === this.holdCand) this.holdCand = -1;   // it's a swipe, not a hold
+      if (t.identifier === this.holdId) {
+        // holding, then off it goes: let go of the ball, and it's a swipe from where the finger was
+        this.setHold(false); this.holdId = -1;
+        st.t = performance.now() - 60;
+      }
+    }
+  }
+  /** (a touch on the ball becomes a hold once it's stayed put long enough) */
+  private checkHold() {
+    if (this.holdCand < 0) return;
+    const st = this.touches.get(this.holdCand);
+    if (!st) { this.holdCand = -1; return; }
+    if (performance.now() - st.t >= InputManager.HOLD_MS) { this.setHold(true); this.holdId = this.holdCand; this.holdCand = -1; }
+  }
   private onTouchEnd(e: TouchEvent) {
     e.preventDefault();
     for (const t of Array.from(e.changedTouches)) {
       const st = this.touches.get(t.identifier);
       this.touches.delete(t.identifier);
+      if (t.identifier === this.holdCand) this.holdCand = -1;
+      // (lifting the finger that held the ball: it's let go, and that's all)
+      if (t.identifier === this.holdId) { this.setHold(false); this.holdId = -1; continue; }
       if (!st || !this.enabled) continue;
       const [dx, dy] = this.rot(t.clientX - st.x, t.clientY - st.y);
       const dtm = performance.now() - st.t;
@@ -292,10 +350,17 @@ export class InputManager {
     return [dx * c - dy * s, dx * s + dy * c];
   }
 
-  private mouseStart: { x: number; y: number; t: number } | null = null;
-  private onMouseDown(e: PointerEvent) { this.mouseStart = { x: e.clientX, y: e.clientY, t: performance.now() }; }
+  private mouseStart: { x: number; y: number; t: number; ball: boolean } | null = null;
+  private onMouseDown(e: PointerEvent) { this.mouseStart = { x: e.clientX, y: e.clientY, t: performance.now(), ball: this.enabled && this.onBall(e.clientX, e.clientY) }; }
+  private onMouseMove(e: PointerEvent) {
+    const ms = this.mouseStart;
+    if (!ms || Math.hypot(e.clientX - ms.x, e.clientY - ms.y) <= InputManager.HOLD_SLOP) return;
+    ms.ball = false;
+    if (this.holdMouse) { this.setHold(false); this.holdMouse = false; ms.x = e.clientX; ms.y = e.clientY; }
+  }
   private onMouseUp(e: PointerEvent) {
     if (!this.mouseStart) return;
+    if (this.holdMouse) { this.setHold(false); this.holdMouse = false; this.mouseStart = null; return; }
     const dy = e.clientY - this.mouseStart.y, dx = e.clientX - this.mouseStart.x;
     const len = Math.hypot(dx, dy);
     if (len > 60) this.swipe(-dy / len, 0.6, dx / len);
@@ -303,6 +368,8 @@ export class InputManager {
   }
 
   sample(dt: number): BallInput {
+    this.checkHold();
+    if (this.mouseStart?.ball && !this.holdMouse && performance.now() - this.mouseStart.t >= InputManager.HOLD_MS) { this.setHold(true); this.holdMouse = true; }
     let steer = 0;
     let magnet = false;
     if (this.mode === 'tilt') {
@@ -329,7 +396,7 @@ export class InputManager {
     let nudge = this.nudgeQueued;
     this.nudgeQueued = 0;
     if (this.settings.invertSteer) nudge = -nudge;
-    return { steer: this.steerSmooth, magnet, jump, driveLevel: this.driveLevel, push, brake, nudge };
+    return { steer: this.steerSmooth, magnet, jump, driveLevel: this.driveLevel, push, brake, nudge, stop: this.holding };
   }
 
   /** Debug readout for the calibration screen. */

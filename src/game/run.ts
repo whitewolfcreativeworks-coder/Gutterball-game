@@ -221,12 +221,14 @@ export class Run {
       if (far && gp.s > g.s + RECALL.shortcut) { this.recall(); return; }
     }
     // stuck (wedged against an obstacle)
-    // (braked to a stop on purpose is not stuck: a swipe up rolls you on)
-    if (b.v.length() < 0.6 && b.sinceBrake > 6) this.stuckTimer += this.fixedDt; else this.stuckTimer = 0;
+    // (braked to a stop on purpose is not stuck: a swipe up rolls you on. Nor is a ball you've
+    // stopped with your finger and left there (v26.5): it waits for you)
+    const meant = b.sinceBrake < 6 || b.parked;
+    if (b.v.length() < 0.6 && !meant) this.stuckTimer += this.fixedDt; else this.stuckTimer = 0;
     if (this.stuckTimer > 1.5) { this.stuckTimer = 0; this.fail(); return; }
     // (v21) going nowhere for three seconds (rocking in place somewhere it can't roll on
     // from, e.g. perched on the outside of a pipe): the beam takes you back
-    if (b.activeIndex !== this.progK || Math.abs(pr.s - this.progS) > 4 || b.sinceBrake < 6) { this.progK = b.activeIndex; this.progS = pr.s; this.progT = 0; }
+    if (b.activeIndex !== this.progK || Math.abs(pr.s - this.progS) > 4 || meant) { this.progK = b.activeIndex; this.progS = pr.s; this.progT = 0; }
     else if ((this.progT += this.fixedDt) > 3) { this.progT = 0; this.recall(); }
   }
 
