@@ -171,9 +171,8 @@ hud.innerHTML = `
   <div class="preview-tag" style="display:none"><span class="p">PREVIEW</span><span class="d"></span></div>
   <div class="hint"></div>
   <button class="skipbtn" data-act="skipFinale" style="display:none">Skip ›</button>
-  <button class="autobtn" data-act="autoToggle" style="display:none" aria-pressed="false"><span class="dot"></span>AUTO</button>
-  <label class="autopace" style="display:none"><span>CHILL</span><input type="range" min="0" max="1" step="0.02" data-autopace aria-label="Auto Ball pace"><span>RIP</span><b class="pacev"></b></label>
-  <button class="insanebtn" data-act="insaneToggle" style="display:none" aria-pressed="false">INSANE</button>
+  <div class="autorow"><button class="autobtn" data-act="autoToggle" style="display:none" aria-pressed="false"><span class="dot"></span>AUTO</button><button class="insanebtn" data-act="insaneToggle" style="display:none" aria-pressed="false">INSANE</button></div>
+  <div class="autopace" style="display:none"><button class="pacestep" data-pacestep="-1" aria-label="Slower"><b>−</b><small>CHILL</small></button><div class="pacetrack"><input type="range" min="0" max="1" step="0.01" data-autopace aria-label="Auto Ball pace, chill to rip"></div><button class="pacestep" data-pacestep="1" aria-label="Faster"><b>+</b><small>RIP</small></button><b class="pacev"></b></div>
   <div class="trick"></div>
   <div class="musicdock"><button class="musicbtn" data-act="musicMenu" aria-label="Music">♪</button><div class="musicmenu"></div></div>
   <div class="launch"><div class="arrow">↑</div><div class="txt">Swipe up to launch</div><div class="sub2"></div><button class="ghostbtn" data-act="ghostToggle" style="display:none"></button></div>
@@ -275,7 +274,7 @@ game.cb.onHud = (s: HudState) => {
     ab.setAttribute('aria-pressed', String(game.auto));
     const ap = $('.autopace', hud);
     ap.style.display = s.mode === 'play' && !game.replay ? 'flex' : 'none';   // set the pace first, then hit AUTO
-    if (!paceShown) { paceShown = true; ($('input', ap) as HTMLInputElement).value = String(game.autoSlider); showPace(); }
+    if (!paceShown) { paceShown = true; showPace(); }
     ap.classList.toggle('idle', !game.auto);
     ap.classList.toggle('dim', game.insane);
     const ib = $('.insanebtn', hud);
@@ -829,8 +828,52 @@ ui.addEventListener('input', (e) => {
 /** (v26.3) The slider's readout: creeping, the speed it holds to; then ROLL, then RIP at the far right. */
 let paceShown = false;
 function showPace() {
-  const a = Game.autoFor(game.autoSlider), v = $('.autopace .pacev', hud);
+  const a = Game.autoFor(game.autoSlider), ap = $('.autopace', hud), v = $('.pacev', ap), inp = $<HTMLInputElement>('input', ap);
   v.textContent = Number.isFinite(a.cruise) ? `${Math.round(a.cruise * 3.6)} KM/H` : game.autoSlider > 0.85 ? 'RIP' : 'ROLL';
+  if (inp.value !== String(game.autoSlider)) inp.value = String(game.autoSlider);
+  ap.style.setProperty('--u', String(game.autoSlider));
+}
+/**
+ * (v26.4) The throttle, made for a thumb on a moving phone. Founder: "the chill to rip slider is
+ * tiny, and so are the buttons. People are gonna wanna throttle up and throttle down." The whole
+ * bar is the slider (touch anywhere on it and slide; the ball's pace follows your thumb), and
+ * − / + either side step it a notch, again and again while you hold them.
+ */
+function setPace(u: number) { game.setAutoSlider(Math.round(Math.max(0, Math.min(1, u)) * 100) / 100); showPace(); }
+{
+  const ap = $('.autopace', hud), track = $('.pacetrack', ap);
+  // (the knob's centre runs from half a knob in from each end; its size is set in the CSS, --thumb)
+  const fromX = (x: number) => { const r = track.getBoundingClientRect(), R = (parseFloat(getComputedStyle(ap).getPropertyValue('--thumb')) || 32) / 2; return (x - r.left - R) / Math.max(1, r.width - 2 * R); };
+  let dragId = -1;
+  track.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    dragId = e.pointerId; try { track.setPointerCapture(e.pointerId); } catch { /* old browsers */ }
+    setPace(fromX(e.clientX));
+  });
+  track.addEventListener('pointermove', (e) => { if (e.pointerId === dragId) { e.preventDefault(); setPace(fromX(e.clientX)); } });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) track.addEventListener(ev, (e) => { if ((e as PointerEvent).pointerId === dragId) dragId = -1; });
+  // − / +: a notch a tap (a twentieth of the bar), and on and on while held
+  const NOTCH = 0.05;
+  let rep = 0;
+  const stop = () => { clearTimeout(rep); rep = 0; };
+  // (and wherever the finger lifts, or if the game goes into the background mid-hold)
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, stop);
+  document.addEventListener('visibilitychange', stop);
+  ap.querySelectorAll<HTMLButtonElement>('.pacestep').forEach((b) => {
+    const dir = Number(b.dataset.pacestep);
+    const tick = () => { const was = game.autoSlider; setPace((Math.round(was / NOTCH) + dir) * NOTCH); if (game.autoSlider !== was) haptics.tap(8, 0.35, 1); };
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation(); stop();
+      try { b.setPointerCapture(e.pointerId); } catch { /* old browsers */ }
+      tick();
+      // (by the clock, not by counting timers: a phone that stutters mid-hold still moves at the same rate)
+      const t0 = performance.now(); let done = 0;
+      const again = () => { const want = Math.floor((performance.now() - t0 - 420) / 130) + 1; while (done < want) { tick(); done++; } rep = window.setTimeout(again, 50); };
+      rep = window.setTimeout(again, 420);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, stop);
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tick(); } });
+  });
 }
 
 // ---------------------------------------------------------------------------

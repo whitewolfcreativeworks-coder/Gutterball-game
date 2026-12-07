@@ -248,30 +248,61 @@ select { font: inherit; color: var(--ink); background: rgba(255,255,255,0.08); b
 .powermeter span { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px; font: 700 10px var(--mono); letter-spacing: 0.12em; color: var(--ink-dim); }
 :root[data-screen=mini] .powermeter { right: 12px; width: 18px; }
 
-/* Auto Ball */
-.autobtn { pointer-events: auto !important; position: absolute; top: calc(var(--safe-t) + 96px); left: 12px; z-index: 5; display: flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.25); color: #fff; font: 800 12px var(--mono); letter-spacing: 0.1em; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
-.autobtn .dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(255,255,255,0.35); }
+/* Auto Ball. (v26.4) Thumb-sized: the buttons are 44 px tall, and the throttle runs most of the
+   way across the screen, with − / + either end (founder: "the chill to rip slider is tiny") */
+.hud > .autorow { position: absolute; top: calc(var(--safe-t) + 96px); left: 12px; z-index: 5; display: flex; gap: 10px; pointer-events: none; }
+.autobtn { pointer-events: auto !important; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 17px; border-radius: 999px; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.3); color: #fff; font: 800 14px var(--mono); letter-spacing: 0.1em; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.autobtn .dot { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,255,255,0.35); }
 .autobtn.on { background: rgba(30,120,160,0.6); border-color: #7fe6ff; box-shadow: 0 0 16px rgba(127,230,255,0.55); }
 .autobtn.on .dot { background: #7fe6ff; box-shadow: 0 0 8px #7fe6ff; animation: autopulse 1s ease-in-out infinite; }
 @keyframes autopulse { 50% { opacity: 0.4 } }
-.trick { position: absolute; top: calc(var(--safe-t) + 176px); left: 50%; transform: translateX(-50%) scale(0.9); font: 900 20px var(--font); letter-spacing: 0.12em; color: #fff; text-shadow: 0 0 14px #7fe6ff, 0 2px 8px rgba(0,0,0,0.7); opacity: 0; transition: opacity .15s, transform .15s; pointer-events: none; }
-.trick.show { opacity: 1; transform: translateX(-50%) scale(1); }
-:root[data-screen=mini] .autobtn { top: calc(var(--safe-t) + 88px); font-size: 11px; padding: 5px 9px; }
-:root[data-screen=mini] .trick { font-size: 16px; }
-
-.autopace { pointer-events: auto !important; position: absolute; top: calc(var(--safe-t) + 132px); left: 12px; z-index: 5; display: none; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: rgba(0,0,0,0.4); border: 1px solid rgba(127,230,255,0.4); font: 700 9px var(--mono); letter-spacing: 0.1em; color: #bfefff; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); touch-action: none; }
-.autopace input { width: 96px; accent-color: #7fe6ff; }
-:root[data-screen=mini] .autopace { top: calc(var(--safe-t) + 120px); }
-:root[data-screen=mini] .autopace input { width: 74px; }
-
-.insanebtn { pointer-events: auto !important; position: absolute; top: calc(var(--safe-t) + 96px); left: 96px; z-index: 5; padding: 6px 11px; border-radius: 999px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,90,120,0.5); color: #ffb3c2; font: 900 12px var(--mono); letter-spacing: 0.12em; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.insanebtn { pointer-events: auto !important; height: 44px; padding: 0 17px; border-radius: 999px; background: rgba(0,0,0,0.45); border: 1px solid rgba(255,90,120,0.55); color: #ffb3c2; font: 900 14px var(--mono); letter-spacing: 0.12em; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .insanebtn.on { color: #fff; background: linear-gradient(90deg, rgba(255,40,90,0.75), rgba(255,170,30,0.75)); border-color: #ffd36b; box-shadow: 0 0 18px rgba(255,80,80,0.7); animation: insanepulse 0.6s ease-in-out infinite; }
 @keyframes insanepulse { 50% { box-shadow: 0 0 30px rgba(255,170,30,0.9); } }
-.autopace.dim { opacity: 0.35; }
-:root[data-screen=mini] .insanebtn { top: calc(var(--safe-t) + 88px); left: 86px; font-size: 11px; padding: 5px 9px; }
 
-.autopace .pacev { min-width: 44px; text-align: right; color: #fff; font-weight: 900; letter-spacing: 0.08em; }
-.autopace.idle { opacity: 0.7; }
+.trick { position: absolute; top: calc(var(--safe-t) + 222px); left: 50%; transform: translateX(-50%) scale(0.9); font: 900 20px var(--font); letter-spacing: 0.12em; color: #fff; text-shadow: 0 0 14px #7fe6ff, 0 2px 8px rgba(0,0,0,0.7); opacity: 0; transition: opacity .15s, transform .15s; pointer-events: none; }
+.trick.show { opacity: 1; transform: translateX(-50%) scale(1); }
+
+.autopace { --u: 1; --thumb: 32px; pointer-events: auto !important; position: absolute; top: calc(var(--safe-t) + 150px); left: 12px; z-index: 5; width: min(420px, calc(100vw - 24px)); box-sizing: border-box; display: none; align-items: center; gap: 6px; height: 54px; padding: 4px; border-radius: 27px; background: rgba(0,0,0,0.45); border: 1px solid rgba(127,230,255,0.45); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.autopace.dim { opacity: 0.35; }
+.autopace.idle { opacity: 0.8; }
+.pacestep { flex: 0 0 54px; height: 44px; border-radius: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: rgba(127,230,255,0.14); border: 1px solid rgba(127,230,255,0.45); color: #fff; line-height: 1; touch-action: none; -webkit-tap-highlight-color: transparent; transition: background .08s, transform .08s; }
+.pacestep b { font: 700 24px/0.8 var(--font); }
+.pacestep small { font: 800 8px var(--mono); letter-spacing: 0.12em; color: #bfefff; }
+.pacestep:active { background: rgba(127,230,255,0.4); transform: scale(0.94); }
+.pacestep[data-pacestep="1"] { background: rgba(255,90,170,0.14); border-color: rgba(255,120,190,0.5); }
+.pacestep[data-pacestep="1"] small { color: #ffc2e2; }
+.pacestep[data-pacestep="1"]:active { background: rgba(255,90,170,0.4); }
+.pacetrack { flex: 1; min-width: 0; height: 46px; display: flex; align-items: center; touch-action: none; cursor: pointer; }
+.pacetrack input { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; margin: 0; padding: 0; background: transparent; pointer-events: none; }
+.pacetrack input:focus { outline: none; }
+.pacetrack input::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(90deg, #7fe6ff, #ff6ab8) 0 0 / calc(var(--thumb) / 2 + var(--u) * (100% - var(--thumb))) 100% no-repeat, rgba(255,255,255,0.18); }
+.pacetrack input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc(5px - var(--thumb) / 2); border-radius: 50%; background: #fff; border: 3px solid #7fe6ff; box-shadow: 0 0 12px rgba(127,230,255,0.85), 0 2px 6px rgba(0,0,0,0.5); }
+.pacetrack input::-moz-range-track { height: 10px; border-radius: 5px; background: rgba(255,255,255,0.18); }
+.pacetrack input::-moz-range-progress { height: 10px; border-radius: 5px; background: linear-gradient(90deg, #7fe6ff, #ff6ab8); }
+.pacetrack input::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 3px solid #7fe6ff; box-shadow: 0 0 12px rgba(127,230,255,0.85); }
+/* (the readout hangs just under the bar's right end, so the bar itself gets the width) */
+.autopace .pacev { position: absolute; top: calc(100% + 5px); right: 18px; padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,0.5); border: 1px solid rgba(127,230,255,0.3); color: #fff; font: 900 12px var(--mono); letter-spacing: 0.06em; white-space: nowrap; pointer-events: none; }
+
+:root[data-screen=mini] .hud > .autorow { top: calc(var(--safe-t) + 88px); gap: 8px; }
+:root[data-screen=mini] .autobtn, :root[data-screen=mini] .insanebtn { height: 40px; padding: 0 13px; font-size: 12.5px; }
+:root[data-screen=mini] .autopace { top: calc(var(--safe-t) + 136px); width: calc(100vw - 20px); left: 10px; height: 50px; }
+:root[data-screen=mini] .pacestep { flex-basis: 48px; height: 40px; }
+:root[data-screen=mini] .autopace .pacev { font-size: 11px; }
+:root[data-screen=mini] .trick { font-size: 16px; top: calc(var(--safe-t) + 200px); }
+:root[data-screen=tablet] .autobtn, :root[data-screen=tablet] .insanebtn { height: 54px; padding: 0 24px; font-size: 17px; }
+:root[data-screen=tablet] .autobtn .dot { width: 12px; height: 12px; }
+:root[data-screen=tablet] .hud > .autorow { gap: 12px; }
+:root[data-screen=tablet] .autopace { --thumb: 40px; top: calc(var(--safe-t) + 162px); width: min(600px, calc(100vw - 24px)); height: 68px; border-radius: 34px; padding: 5px; gap: 10px; }
+:root[data-screen=tablet] .pacestep { flex-basis: 74px; height: 56px; border-radius: 28px; }
+:root[data-screen=tablet] .pacestep b { font-size: 30px; }
+:root[data-screen=tablet] .pacestep small { font-size: 10px; }
+:root[data-screen=tablet] .pacetrack { height: 56px; }
+:root[data-screen=tablet] .pacetrack input { height: 44px; }
+:root[data-screen=tablet] .pacetrack input::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; }
+:root[data-screen=tablet] .pacetrack input::-webkit-slider-thumb { margin-top: calc(6px - var(--thumb) / 2); border-width: 4px; }
+:root[data-screen=tablet] .autopace .pacev { font-size: 15px; padding: 4px 13px; right: 24px; }
+:root[data-screen=tablet] .trick { top: calc(var(--safe-t) + 248px); }
 
 /* cover-art splash and the logo's app icon */
 .splash { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: #05070a; transition: opacity 0.6s ease; }

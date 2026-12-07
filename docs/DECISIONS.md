@@ -199,3 +199,14 @@ Three things the creep found, fixed:
   - Where a pipe's floor does open into another one (the overlaps made one hollow, v26.1), the course now records the hole (`Junction.holesA` / `holesB`). The creep speeds up enough to roll across it. Nothing else reads it.
 
 `tests/creep.test.ts`: the slider's two ends; the need is a number on every gutter of every world; on Wood, creeping holds 6 to 12 km/h, never stops, never jumps, never falls.
+
+## A throttle you can work with your thumb (v26.4)
+
+Founder (2026-12-06): "the chill to rip slider is tiny, and so are the buttons. People are gonna wanna throttle up and throttle down, so can you make that a little easier to manage?"
+
+- **AUTO and INSANE** are now 44 px tall on a phone (Apple's minimum for a comfortable tap) and 54 px on an iPad, with bigger type, side by side.
+- **The throttle** is a bar right across the top of the screen, under them (the width of a phone, 600 px on an iPad):
+  - **The whole bar is the slider.** Touch anywhere on it and the pace jumps there; slide your thumb and it follows. You don't have to find the knob first. (iOS Safari's own sliders only move when you grab the knob.)
+  - **− and + at either end**, labelled CHILL and RIP. One tap moves it a notch (a twentieth of the bar). Hold one down and it keeps going, about seven notches a second, with a light tick on phones that can vibrate.
+  - The knob is 32 px on a phone and 40 px on an iPad, and the bar fills cyan to pink as you go from chill to rip. The readout, hung just under the bar's right end so the bar gets the whole width, shows the speed it's holding to (8 KM/H … 145 KM/H), then ROLL, then RIP.
+- The trick callouts (GAS, GRIP and so on) moved down below the bar.
